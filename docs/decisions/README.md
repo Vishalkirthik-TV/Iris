@@ -20,3 +20,6 @@ Use [`000-template.md`](000-template.md) when adding a new memo.
 | **DEC-012** | Faster relative depth display | Accepted | [`012-faster-relative-depth.md`](012-faster-relative-depth.md) |
 | **DEC-013** | Experimental scene features | Superseded by DEC-014 | [`013-scene-features.md`](013-scene-features.md) |
 | **DEC-014** | Surface scan cadence and resolution | Accepted | [`014-surface-cadence.md`](014-surface-cadence.md) |
+| **DEC-015** | Conservative pure-Kotlin navigation decision layer | Accepted | [`015-navigation-decision-layer.md`](015-navigation-decision-layer.md) |
+| **DEC-016** | Decoupled place search and low-obstacle route planner | Accepted | [`016-accessible-route-planner.md`](016-accessible-route-planner.md) |
+| **DEC-017** | Invisible Touchscreen with ML Kit OCR, MediaPipe Hands & pure-Kotlin homography | Accepted | [`017-invisible-touchscreen.md`](017-invisible-touchscreen.md) |

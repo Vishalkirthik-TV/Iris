@@ -12,6 +12,9 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import org.eyephone.core.tracker.HorizontalSector
+import org.eyephone.core.tracker.SurfaceObservation
+import org.eyephone.core.tracker.SurfaceRegionEvidence
 import org.eyephone.core.tracker.SurfaceRegions
 import org.eyephone.core.tracker.SurfaceRegions.Feature
 import org.tensorflow.lite.Interpreter
@@ -22,6 +25,7 @@ data class SurfaceView(
     val runtimeMs: Long = 0,
     val mask: Bitmap? = null,
     val regions: List<Pair<Feature, String>> = emptyList(),
+    val observation: SurfaceObservation? = null,
 )
 
 /** Optional scene preview. Never feeds the metric tracker, speech or travel instructions. */
@@ -43,6 +47,8 @@ class SurfaceDetector(context: Context, size: Int) {
     private var generation = 0
     private var next = 0L
     private var failed = false
+    @Volatile var latestObservation: SurfaceObservation? = null
+        private set
     private val latest = MutableStateFlow<SurfaceView?>(null)
     val views = latest.asStateFlow()
 
@@ -56,17 +62,24 @@ class SurfaceDetector(context: Context, size: Int) {
     @Synchronized fun reset() {
         generation++
         active = false
+        latestObservation = null
         latest.value = null
     }
 
-    @Synchronized fun offer(frame: ByteBuffer, enabled: Boolean, warm: Boolean = false) {
+    @Synchronized fun offer(
+        frame: ByteBuffer,
+        enabled: Boolean,
+        warm: Boolean = false,
+        capturedMs: Long = SystemClock.elapsedRealtime(),
+    ) {
         if (!active || failed) return
         if (!enabled) {
             if (latest.value !== PAUSED) generation++
+            latestObservation = null
             latest.value = PAUSED
             return
         }
-        val now = SystemClock.elapsedRealtime()
+        val now = capturedMs
         if (now < next || !busy.compareAndSet(false, true)) return
         val token = generation
         val position = frame.position()
@@ -80,7 +93,10 @@ class SurfaceDetector(context: Context, size: Int) {
                     Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
                     val result = segment(now)
                     synchronized(this) {
-                        if (token == generation) latest.value = result
+                        if (token == generation) {
+                            latestObservation = result.observation
+                            latest.value = result
+                        }
                     }
                 } catch (error: Throwable) {
                     disable(token, error)
@@ -124,20 +140,38 @@ class SurfaceDetector(context: Context, size: Int) {
             high = maxOf(high, green)
             for (c in 0..2) input.putFloat(normalized[rgb[pixel + c].toInt() and 255])
         }
-        if (high - low < 16) return SurfaceView("Too little contrast to identify surfaces", now)
+        if (high - low < 16) {
+            val invalidObs = SurfaceObservation(capturedMs = now, valid = false, regions = emptyList())
+            return SurfaceView("Too little contrast to identify surfaces", now, observation = invalidObs)
+        }
         input.rewind()
         output.clear()
         engine.run(input, output)
         output.rewind()
         output.get(pairs)
         regions.analyze(pairs)
-        val items = Feature.entries.filter { regions.seen(it) }.map { it to regions.position(it) }
+        val items = ArrayList<Pair<Feature, String>>()
+        val evidence = ArrayList<SurfaceRegionEvidence>()
+        for (f in Feature.entries) {
+            if (!regions.seen(f)) continue
+            val pos = regions.position(f)
+            items.add(f to pos)
+            evidence.add(
+                SurfaceRegionEvidence(
+                    feature = f,
+                    sector = HorizontalSector.fromPositionLabel(pos),
+                    coveragePercent = regions.coveragePercent(f),
+                    spansCenter = regions.spansCenter(f),
+                ),
+            )
+        }
         val mask = if (items.isEmpty()) null else Bitmap.createBitmap(
             regions.pixels, SurfaceRegions.SIDE, SurfaceRegions.SIDE, Bitmap.Config.ARGB_8888,
         )
         val elapsed = SystemClock.elapsedRealtime() - now
         val title = if (items.isEmpty()) "No distinct surface recognized" else "Possible features"
-        return SurfaceView(title, now, elapsed, mask, items)
+        val obs = SurfaceObservation(capturedMs = now, valid = true, regions = evidence)
+        return SurfaceView(title, now, elapsed, mask, items, obs)
     }
 
     fun close() {

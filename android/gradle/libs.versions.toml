@@ -8,6 +8,8 @@ lifecycle = "2.8.7"
 activityCompose = "1.9.3"
 camerax = "1.4.1"
 litert = "1.0.1"
+mlkitText = "16.0.1"
+mediapipeVision = "0.10.14"
 junit = "4.13.2"
 
 [libraries]
@@ -31,6 +33,8 @@ androidx-camera-view = { group = "androidx.camera", name = "camera-view", versio
 litert = { group = "com.google.ai.edge.litert", name = "litert", version.ref = "litert" }
 litert-gpu = { group = "com.google.ai.edge.litert", name = "litert-gpu", version.ref = "litert" }
 litert-gpu-api = { group = "com.google.ai.edge.litert", name = "litert-gpu-api", version.ref = "litert" }
+mlkit-text-recognition = { group = "com.google.mlkit", name = "text-recognition", version.ref = "mlkitText" }
+mediapipe-tasks-vision = { group = "com.google.mediapipe", name = "tasks-vision", version.ref = "mediapipeVision" }
 
 kotlinx-coroutines-android = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-android", version.ref = "coroutines" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }

@@ -23,6 +23,8 @@ class SurfaceRegions {
     private val queue = IntArray(COUNT)
     private val areas = IntArray(Feature.entries.size)
     private val centers = IntArray(areas.size)
+    private val minXs = IntArray(areas.size)
+    private val maxXs = IntArray(areas.size)
     val pixels = IntArray(COUNT)
 
     private fun feature(id: Int) = when (id) {
@@ -47,6 +49,8 @@ class SurfaceRegions {
         require(pairs.size == COUNT * 2)
         pixels.fill(0xFF172231.toInt())
         areas.fill(0)
+        minXs.fill(SIDE)
+        maxXs.fill(-1)
         for (i in classes.indices) {
             val id = pairs[i * 2]
             val score = pairs[i * 2 + 1]
@@ -68,10 +72,14 @@ class SurfaceRegions {
         var tail = enqueue(start, kind, 0)
         var head = 0
         var sum = 0
+        var minX = SIDE
+        var maxX = -1
         while (head < tail) {
             val p = queue[head++]
             val x = p % SIDE
             sum += x
+            if (x < minX) minX = x
+            if (x > maxX) maxX = x
             if (x > 0) tail = enqueue(p - 1, kind, tail)
             if (x < SIDE - 1) tail = enqueue(p + 1, kind, tail)
             if (p >= SIDE) tail = enqueue(p - SIDE, kind, tail)
@@ -81,12 +89,23 @@ class SurfaceRegions {
         if (tail > areas[kind]) {
             areas[kind] = tail
             centers[kind] = sum / tail
+            minXs[kind] = minX
+            maxXs[kind] = maxX
         }
         val color = Feature.entries[kind].color
         for (i in 0 until tail) pixels[queue[i]] = color
     }
 
     fun seen(f: Feature) = areas[f.ordinal] > 0
+
+    fun coveragePercent(f: Feature): Int = (areas[f.ordinal] * 100) / COUNT
+
+    fun spansCenter(f: Feature): Boolean {
+        if (!seen(f)) return false
+        val centerStart = SIDE / 3
+        val centerEnd = (SIDE * 2 / 3) - 1
+        return minXs[f.ordinal] <= centerEnd && maxXs[f.ordinal] >= centerStart
+    }
 
     fun position(f: Feature): String = when {
         !seen(f) -> "unknown"

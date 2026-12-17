@@ -3,6 +3,7 @@ package org.eyephone.core.camera
 import android.content.Context
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
+import android.os.SystemClock
 import android.util.Size
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
@@ -94,7 +95,7 @@ class CameraPipeline(private val context: Context) {
             .build()
 
         analysis.setAnalyzer(analysisExecutor) { image ->
-            val nowMs = System.currentTimeMillis()
+            val nowMs = SystemClock.elapsedRealtime()
             val minIntervalMs = (1000L / targetFps.coerceAtLeast(1))
             if (nowMs - lastDispatchedMs < minIntervalMs) {
                 image.close()

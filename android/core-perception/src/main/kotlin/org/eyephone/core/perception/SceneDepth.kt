@@ -4,10 +4,12 @@ import android.content.Context
 import android.graphics.Bitmap
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import org.eyephone.core.tracker.DepthObservation
+import org.eyephone.core.tracker.RelativeDepth
+import org.eyephone.core.tracker.RelativeDepth.Band
 import org.eyephone.core.tracker.RelativeDepth.Companion.INPUT
 import android.os.SystemClock
 import android.util.Log
-import org.eyephone.core.tracker.RelativeDepth
 import org.tensorflow.lite.Interpreter
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -21,6 +23,7 @@ data class DepthView(
     val bitmap: Bitmap? = null,
     val capturedMs: Long = 0,
     val runtimeMs: Long = 0,
+    val observation: DepthObservation? = null,
 )
 
 /** Single in-flight frame. Only the worker owns the interpreter and its mutable output. */
@@ -40,6 +43,8 @@ class SceneDepth(context: Context, private val size: Int) {
     private var interpreter: Interpreter? = null
     private var nextMs = 0L
     @Volatile private var failed = false
+    @Volatile var latestObservation: DepthObservation? = null
+        private set
     private val latest = MutableStateFlow<DepthView?>(null)
     val views = latest.asStateFlow()
     private val normalized = Array(3) { c -> FloatArray(256) { (it / 255f - means[c]) / std[c] } }
@@ -55,15 +60,22 @@ class SceneDepth(context: Context, private val size: Int) {
     @Synchronized fun reset() {
         active = false
         generation.incrementAndGet()
+        latestObservation = null
         latest.value = null
     }
 
-    fun offer(frame: ByteBuffer, enabled: Boolean, stationary: Boolean = false): DepthView? {
-        val now = SystemClock.elapsedRealtime()
+    fun offer(
+        frame: ByteBuffer,
+        enabled: Boolean,
+        stationary: Boolean = false,
+        capturedMs: Long = SystemClock.elapsedRealtime(),
+    ): DepthView? {
+        val now = capturedMs
         if (!active) return null
         if (!enabled) {
             synchronized(this) {
                 generation.incrementAndGet()
+                latestObservation = null
                 latest.value = PAUSED
             }
             return PAUSED
@@ -121,8 +133,18 @@ class SceneDepth(context: Context, private val size: Int) {
                 }
             }
             if (edges < INPUT * INPUT / 200) {
+                val invalidObs = DepthObservation(
+                    capturedMs = captured,
+                    valid = false,
+                    leftBand = Band.UNCERTAIN,
+                    centerBand = Band.UNCERTAIN,
+                    rightBand = Band.UNCERTAIN,
+                )
                 synchronized(this) {
-                    if (token == generation.get()) latest.value = LOW_TEXTURE
+                    if (token == generation.get()) {
+                        latestObservation = invalidObs
+                        latest.value = LOW_TEXTURE.copy(capturedMs = captured, observation = invalidObs)
+                    }
                 }
                 return
             }
@@ -134,13 +156,27 @@ class SceneDepth(context: Context, private val size: Int) {
             val valid = summary.analyze(raw)
             val ms = SystemClock.elapsedRealtime() - captured
             if (token != generation.get()) return
+            val bands = summary.bands
+            val medians = summary.sectorMedians
+            val obs = DepthObservation(
+                capturedMs = captured,
+                valid = valid,
+                leftBand = bands[0],
+                centerBand = bands[1],
+                rightBand = bands[2],
+                leftScore = medians[0],
+                centerScore = medians[1],
+                rightScore = medians[2],
+            )
             val message = if (valid) {
-                val bands = summary.bands
                 "Left ${bands[0].name.lowercase()} · Center ${bands[1].name.lowercase()} · Right ${bands[2].name.lowercase()}"
             } else "Uncertain depth · insufficient contrast"
             val bitmap = if (valid) Bitmap.createBitmap(summary.pixels, INPUT, INPUT, Bitmap.Config.ARGB_8888) else null
             synchronized(this) {
-                if (token == generation.get()) latest.value = DepthView(message, bitmap, captured, ms)
+                if (token == generation.get()) {
+                    latestObservation = obs
+                    latest.value = DepthView(message, bitmap, captured, ms, obs)
+                }
             }
             if (android.util.Log.isLoggable(TAG, Log.DEBUG)) Log.d(TAG, "Depth ${ms}ms, valid=$valid")
         } catch (error: Throwable) {

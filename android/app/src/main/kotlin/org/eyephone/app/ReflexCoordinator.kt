@@ -27,9 +27,13 @@ import org.eyephone.core.telemetry.LatencyStats
 import org.eyephone.core.telemetry.MotionState
 import org.eyephone.core.telemetry.PipelineConfig
 import org.eyephone.core.telemetry.ThermalLevel
+import org.eyephone.core.tracker.DecisionSource
 import org.eyephone.core.tracker.DepthEstimate
 import org.eyephone.core.tracker.DepthSource
+import org.eyephone.core.tracker.HazardSeverity
 import org.eyephone.core.tracker.HazardTracker
+import org.eyephone.core.tracker.NavigationDecision
+import org.eyephone.core.tracker.NavigationDecisionEngine
 import org.eyephone.core.tracker.TrackedHazard
 
 enum class AudioAlertMode(val label: String) {
@@ -60,6 +64,8 @@ data class ReflexUiState(
     val hazards: List<TrackedHazard> = emptyList(),
     val focus: TrackedHazard? = null,
     val recent: List<TrackedHazard> = emptyList(),
+    val navigationDecision: NavigationDecision? = null,
+    val experimentalDecisionAudioEnabled: Boolean = false,
     val lastError: String? = null,
 )
 
@@ -77,6 +83,7 @@ class ReflexCoordinator(context: Context) {
     private val depthProvider = ProgressiveDepthSelector.selectDefault()
     private val framePool = RgbFramePool(detector.modelInputSizePx)
     private val tracker = HazardTracker()
+    private val decisionEngine = NavigationDecisionEngine()
     private val sceneDepth = SceneDepth(appContext, detector.modelInputSizePx)
     private val surfaces = SurfaceDetector(appContext, detector.modelInputSizePx)
     val surfaceViews = surfaces.views
@@ -133,6 +140,12 @@ class ReflexCoordinator(context: Context) {
         return next
     }
 
+    fun toggleExperimentalDecisionAudio(): Boolean {
+        val next = !_state.value.experimentalDecisionAudioEnabled
+        _state.value = _state.value.copy(experimentalDecisionAudioEnabled = next)
+        return next
+    }
+
     fun playCalibrationPing() {
         earconEngine.playSpatialCalibrationPing()
     }
@@ -140,11 +153,17 @@ class ReflexCoordinator(context: Context) {
     fun start(lifecycleOwner: LifecycleOwner, surfaceProvider: Preview.SurfaceProvider?) {
         if (!_state.value.hasCameraPermission || _state.value.isRunning) return
         tracker.reset()
+        decisionEngine.reset()
         latencyStats.reset()
         sceneDepth.start()
         surfaces.start()
         imuMonitor.start()
-        _state.value = _state.value.copy(isRunning = true, lastError = null, recent = emptyList())
+        _state.value = _state.value.copy(
+            isRunning = true,
+            lastError = null,
+            recent = emptyList(),
+            navigationDecision = null,
+        )
 
         cameraPipeline.start(
             lifecycleOwner = lifecycleOwner,
@@ -162,7 +181,13 @@ class ReflexCoordinator(context: Context) {
         surfaces.reset()
         imuMonitor.stop()
         tracker.reset()
-        _state.value = _state.value.copy(isRunning = false, hazards = emptyList(), focus = null)
+        decisionEngine.reset()
+        _state.value = _state.value.copy(
+            isRunning = false,
+            hazards = emptyList(),
+            focus = null,
+            navigationDecision = null,
+        )
     }
 
     fun release() {
@@ -209,8 +234,8 @@ class ReflexCoordinator(context: Context) {
             dstSize = inputSize,
         )
 
-        sceneDepth.offer(rgbBuffer, config.enableMlDepth, motion == MotionState.STATIONARY)
-        surfaces.offer(rgbBuffer, config.enableMlDepth, currentThermal >= ThermalLevel.LIGHT)
+        sceneDepth.offer(rgbBuffer, config.enableMlDepth, motion == MotionState.STATIONARY, timestampMs)
+        surfaces.offer(rgbBuffer, config.enableMlDepth, currentThermal >= ThermalLevel.LIGHT, timestampMs)
         val detections = detector.detect(rgbBuffer)
         depthScratch.clear()
         val pitch = imuMonitor.pitchRad
@@ -221,18 +246,36 @@ class ReflexCoordinator(context: Context) {
         }
 
         val update = tracker.update(detections, depthScratch, timestampMs)
+        val decision = decisionEngine.evaluate(
+            nowMs = timestampMs,
+            trackerUpdate = update,
+            depth = sceneDepth.latestObservation,
+            surface = surfaces.latestObservation,
+            isTurningRapidly = imuMonitor.isTurningRapidly,
+        )
         val elapsedMs = (System.nanoTime() - startNs) / 1_000_000f
         latencyStats.record(elapsedMs, timestampMs)
 
+        val mode = _state.value.audioMode
         val cue = update.primaryCue
         if (cue != null) {
-            val mode = _state.value.audioMode
             if (mode != AudioAlertMode.HAPTICS_ONLY) {
                 earconEngine.playCue(cue.distanceMeters, cue.bearing, cue.severity)
             }
             hapticEngine.pulse(cue.severity)
             if (cue.shouldSpeak && mode == AudioAlertMode.EARCONS_HAPTICS_SPEECH && config.speechEnabled) {
                 voiceEngine.speakCritical(cue.label, cue.distanceMeters, cue.bearing)
+            }
+        } else if (_state.value.experimentalDecisionAudioEnabled && decision.shouldEmitAudio &&
+            (decision.source == DecisionSource.STRUCTURAL_HAZARD || decision.source == DecisionSource.UNKNOWN_OBSTACLE)
+        ) {
+            val nominalCueDist = if (decision.severity == HazardSeverity.URGENT) 1.8f else 2.6f
+            if (mode != AudioAlertMode.HAPTICS_ONLY) {
+                earconEngine.playCue(nominalCueDist, decision.bearing, decision.severity)
+            }
+            hapticEngine.pulse(decision.severity)
+            if (decision.shouldSpeak && mode == AudioAlertMode.EARCONS_HAPTICS_SPEECH && config.speechEnabled) {
+                voiceEngine.speakGuidance(decision.message)
             }
         }
 
@@ -245,6 +288,7 @@ class ReflexCoordinator(context: Context) {
             hazards = update.hazards,
             focus = update.focus,
             recent = rememberFocus(update.focus, _state.value.recent),
+            navigationDecision = decision,
             lastError = null,
         )
     }

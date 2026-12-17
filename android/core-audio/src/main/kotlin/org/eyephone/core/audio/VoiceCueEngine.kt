@@ -37,6 +37,15 @@ class VoiceCueEngine(context: Context) {
         }
     }
 
+    /** Speaks a concise non-metric orientation cue (e.g. "Possible stairs ahead"). */
+    fun speakGuidance(phrase: String) {
+        if (!ready || phrase.isBlank()) return
+        try {
+            tts.speak(phrase, TextToSpeech.QUEUE_FLUSH, null, "eyePhone-guidance")
+        } catch (_: Throwable) {
+        }
+    }
+
     fun release() {
         ready = false
         try {

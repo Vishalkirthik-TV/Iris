@@ -10,6 +10,7 @@ class RelativeDepth {
     val levels = IntArray(cells.size)
     val pixels = IntArray(INPUT * INPUT)
     val bands = Array(3) { Band.UNCERTAIN }
+    val sectorMedians = IntArray(3)
 
     /** Scale the full map using tile averages and compare the middle half of each sector. */
     fun analyze(raw: FloatArray): Boolean {
@@ -17,6 +18,7 @@ class RelativeDepth {
         pixels.fill(0)
         levels.fill(0)
         bands.fill(Band.UNCERTAIN)
+        sectorMedians.fill(0)
         cells.fill(0f)
         for (i in raw.indices) {
             val v = raw[i]
@@ -44,9 +46,11 @@ class RelativeDepth {
                 }
             }
             java.util.Arrays.sort(samples, 0, n)
+            val median = samples[n / 2].toInt()
+            sectorMedians[sector] = median
             bands[sector] = when {
-                samples[n / 2] >= 65 -> Band.NEARER
-                samples[n / 2] <= 35 -> Band.FARTHER
+                median >= 65 -> Band.NEARER
+                median <= 35 -> Band.FARTHER
                 else -> Band.MIDDLE
             }
         }

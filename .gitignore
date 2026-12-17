@@ -27,6 +27,7 @@ datasets/
 *.onnx
 *.mlpackage/
 android/app/src/main/assets/models/*.tflite
+android/app/src/main/assets/models/*.task
 
 # IDEs & OS
 .idea/
