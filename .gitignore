@@ -1,0 +1,43 @@
+# Android / Gradle
+android/.gradle/
+android/local.properties
+**/build/
+*.apk
+*.aab
+*.ap_
+*.dex
+*.jks
+*.keystore
+*.hprof
+captures/
+
+# Python / ML
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+runs/
+datasets/
+
+# Large model weights (fetched/exported via ml/ scripts)
+*.pt
+*.pth
+*.onnx
+*.mlpackage/
+android/app/src/main/assets/models/*.tflite
+
+# IDEs & OS
+.idea/
+*.iml
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Secrets & local env
+.env
+.env.*
+*.key
+*.pem
+google-services.json

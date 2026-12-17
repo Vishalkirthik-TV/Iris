@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>eyePhone — Offline Spatial Sonar for Blind Mobility</title>
+  <meta name="description" content="Open-source Android Orientation &amp; Mobility companion. Millisecond on-device obstacle detection and 3D stereo earcons.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to content</a>
+
+  <nav class="pill-nav" aria-label="Primary">
+    <a class="nav-brand" href="#top" aria-label="eyePhone home">
+      <span class="brand-dot" aria-hidden="true"></span>
+      <span>eyePhone</span>
+    </a>
+
+    <div class="nav-links">
+      <a class="nav-hide-xs" href="#specs">Specs</a>
+      <a href="#audio">Audio</a>
+      <a href="https://github.com/kr812345/eyePhone" target="_blank" rel="noopener noreferrer">GitHub</a>
+    </div>
+
+    <a
+      class="nav-cta"
+      href="./downloads/eyePhone-v0.1.2-alpha.apk"
+      download="eyePhone-v0.1.2-alpha.apk"
+    >
+      Get APK
+    </a>
+  </nav>
+
+  <main id="main-content">
+    <section id="top" class="hero">
+      <canvas id="eye-canvas" aria-hidden="true"></canvas>
+      <div class="hero-vignette" aria-hidden="true"></div>
+
+      <div class="container hero-grid">
+        <div class="hero-left">
+          <div class="eyebrow">v0.1.2-alpha · 10.7 MB ARM · Apache-2.0</div>
+          <h1>See through<br><span class="crimson">sound.</span></h1>
+          <p class="hero-sub">
+            Offline Android obstacle sonar and 3D spatial earcons for blind &amp; low-vision mobility.
+          </p>
+
+          <div class="cta-row">
+            <a
+              class="btn btn-primary"
+              href="./downloads/eyePhone-v0.1.2-alpha.apk"
+              download="eyePhone-v0.1.2-alpha.apk"
+            >
+              Download APK · 10.7 MB
+            </a>
+            <button type="button" id="hero-ping-btn" class="btn btn-ghost">
+              Test 3D Ping
+            </button>
+          </div>
+
+          <div class="meta-links">
+            <a
+              href="./downloads/eyePhone-v0.1.2-alpha-apk.zip"
+              download="eyePhone-v0.1.2-alpha-apk.zip"
+            >
+              ZIP Mirror (5.6 MB)
+            </a>
+            <span aria-hidden="true">·</span>
+            <a
+              href="https://github.com/kr812345/eyePhone/releases/tag/v0.1.2-alpha"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              Release Notes
+            </a>
+            <span aria-hidden="true">·</span>
+            <button type="button" id="copy-sha-btn" class="text-btn">
+              Copy SHA-256
+            </button>
+            <span id="live-status" class="live-inline" aria-live="polite"></span>
+          </div>
+        </div>
+
+        <div class="hero-right">
+          <p class="editorial-note">
+            On-device CPU reflex.<br>
+            Stereo distance earcons.<br>
+            Built beside a white cane.
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <section id="specs" class="strip-section" aria-label="Core architecture">
+      <div class="container strip-grid">
+        <div class="strip-item">
+          <span class="strip-kicker">Brain 1 · Offline</span>
+          <h2>&lt; 60 ms CPU Reflex</h2>
+          <p>YOLO11n INT8 on LiteRT XNNPACK with calibrated pinhole + IMU distance.</p>
+        </div>
+        <div class="strip-item">
+          <span class="strip-kicker">Open-Ear Audio</span>
+          <h2>3D Stereo Earcons</h2>
+          <p>Direction maps to stereo pan; proximity maps to pitch without masking street sound.</p>
+        </div>
+        <div class="strip-item">
+          <span class="strip-kicker">Alpha Note</span>
+          <h2>Ready to Test Audio &amp; HUD</h2>
+          <p>Test L→C→R spatial audio, TalkBack UI, and CameraX telemetry. Model weights land in M2.</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="audio" class="audio-section" aria-labelledby="audio-title">
+      <div class="container audio-bar">
+        <div class="audio-copy">
+          <h2 id="audio-title">Spatial Sonar Preview</h2>
+          <p id="demo-readout" aria-live="polite">Use earphones — tap a direction to pulse the 3D eye.</p>
+        </div>
+        <div class="audio-actions" role="group" aria-label="Spatial earcon test buttons">
+          <button type="button" class="ping-pill" data-pan="-1.0" data-dist="2.4" data-label="Left · 2.4 m">Left</button>
+          <button type="button" class="ping-pill" data-pan="0.0" data-dist="1.3" data-label="Center · 1.3 m">Center</button>
+          <button type="button" class="ping-pill" data-pan="1.0" data-dist="0.6" data-label="Right · 0.6 m">Right</button>
+          <button type="button" id="demo-sweep-btn" class="ping-pill ping-pill-solid">L → C → R</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <p>O&amp;M companion only — always use with a white cane or guide dog.</p>
+      <div class="footer-links">
+        <a href="https://github.com/kr812345/eyePhone" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <a href="https://github.com/kr812345/eyePhone/releases" target="_blank" rel="noopener noreferrer">Releases</a>
+        <a href="https://github.com/kr812345/eyePhone/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">Apache-2.0</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="eye-cloud.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

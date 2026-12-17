@@ -1,0 +1,53 @@
+name: Deploy Landing Page to GitHub Pages
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - "landing/**"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Fetch verified APK and ZIP assets into landing/downloads
+        run: |
+          mkdir -p landing/downloads
+          curl -fSL -o landing/downloads/eyePhone-v0.1.2-alpha.apk \
+            https://github.com/kr812345/eyePhone/releases/download/v0.1.2-alpha/eyePhone-v0.1.2-alpha.apk
+          curl -fSL -o landing/downloads/eyePhone-v0.1.2-alpha-apk.zip \
+            https://github.com/kr812345/eyePhone/releases/download/v0.1.2-alpha/eyePhone-v0.1.2-alpha-apk.zip
+          ls -lh landing/downloads
+
+      - name: Setup Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload landing artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: "landing"
+
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
