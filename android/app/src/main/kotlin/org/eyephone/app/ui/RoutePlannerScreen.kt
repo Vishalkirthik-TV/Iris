@@ -22,6 +22,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -43,6 +44,7 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import org.eyephone.app.routing.AccessibleRouteOption
 import org.eyephone.app.routing.AccessibleRoutePlanner
+import org.eyephone.app.routing.GeoPoint
 import org.eyephone.app.routing.ObstacleRiskLevel
 import org.eyephone.app.routing.PlaceResult
 
@@ -64,8 +66,32 @@ internal fun RoutePlannerScreen(
     var routeOptions by remember { mutableStateOf<List<AccessibleRouteOption>>(emptyList()) }
     var expandedRouteId by remember { mutableStateOf<String?>(null) }
 
-    val origin = remember(hasLocationPermission) {
-        if (hasLocationPermission) planner.getLastKnownLocation() else null
+    var origin by remember { mutableStateOf<GeoPoint?>(null) }
+    var locationLabel by remember { mutableStateOf<String?>(null) }
+    var locating by remember { mutableStateOf(false) }
+
+    fun refreshLocation() {
+        if (!hasLocationPermission) return
+        locating = true
+        scope.launch {
+            val point = planner.fetchCurrentLocation()
+            origin = point
+            locationLabel = if (point != null) {
+                planner.describeLocation(point) ?: "${"%.4f".format(point.lat)}, ${"%.4f".format(point.lon)}"
+            } else {
+                null
+            }
+            locating = false
+        }
+    }
+
+    LaunchedEffect(hasLocationPermission) {
+        if (hasLocationPermission) {
+            refreshLocation()
+        } else {
+            origin = null
+            locationLabel = null
+        }
     }
 
     fun runSearch(searchText: String) {
@@ -76,14 +102,22 @@ internal fun RoutePlannerScreen(
         routeOptions = emptyList()
         searching = true
         scope.launch {
-            val (found, isOffline) = planner.searchPlaces(trimmed, origin)
+            val activeOrigin = origin ?: if (hasLocationPermission) {
+                planner.fetchCurrentLocation()?.also { pt ->
+                    origin = pt
+                    locationLabel = planner.describeLocation(pt) ?: "${"%.4f".format(pt.lat)}, ${"%.4f".format(pt.lon)}"
+                }
+            } else {
+                null
+            }
+            val (found, isOffline) = planner.searchPlaces(trimmed, activeOrigin)
             places = found
             offlineMode = isOffline
             searching = false
             if (found.size == 1) {
                 selectedPlace = found.first()
                 planning = true
-                val options = planner.planLowObstaclePaths(origin, found.first())
+                val options = planner.planLowObstaclePaths(activeOrigin, found.first())
                 routeOptions = options
                 expandedRouteId = options.firstOrNull()?.id
                 planning = false
@@ -144,16 +178,21 @@ internal fun RoutePlannerScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
-                            text = if (origin != null) "GPS Origin Ready" else "Location Optional",
+                            text = when {
+                                locating -> "Locating your position…"
+                                locationLabel != null -> "Near $locationLabel"
+                                hasLocationPermission -> "GPS Signal Pending"
+                                else -> "Location Permission Off"
+                            },
                             color = IrisPalette.TextPrimary,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold,
                         )
                         Text(
-                            text = if (origin != null) {
-                                "Scoring nearby pedestrian routes from your position"
-                            } else {
-                                "Grant location for nearby results & accurate walking distance"
+                            text = when {
+                                origin != null -> "Searching nearby places around your live GPS location"
+                                hasLocationPermission -> "Turn on phone Location/GPS and tap Refresh"
+                                else -> "Enable GPS to search places near where you are right now"
                             },
                             color = IrisPalette.TextSecondary,
                             fontSize = 12.sp,
@@ -168,6 +207,16 @@ internal fun RoutePlannerScreen(
                             contentPadding = 10.dp,
                         ) {
                             Text("Enable", color = IrisPalette.TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    } else {
+                        TactileGlassButton(
+                            onClick = { refreshLocation() },
+                            contentDescriptionText = "Refresh current GPS location",
+                            cornerRadius = 14.dp,
+                            glowAccent = if (origin != null) IrisPalette.Mint else IrisPalette.Cyan,
+                            contentPadding = 10.dp,
+                        ) {
+                            Text(if (locating) "…" else "Refresh", color = IrisPalette.TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }

@@ -33,9 +33,11 @@ class MainActivity : ComponentActivity() {
     }
 
     private val locationPermissionLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestPermission(),
-    ) { granted ->
-        hasLocationPermission = granted
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) { results ->
+        hasLocationPermission =
+            results[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+                results[Manifest.permission.ACCESS_COARSE_LOCATION] == true
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -75,7 +77,12 @@ class MainActivity : ComponentActivity() {
                     cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
                 },
                 onRequestLocationPermission = {
-                    locationPermissionLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
+                    locationPermissionLauncher.launch(
+                        arrayOf(
+                            Manifest.permission.ACCESS_FINE_LOCATION,
+                            Manifest.permission.ACCESS_COARSE_LOCATION,
+                        ),
+                    )
                 },
                 onToggleReflex = { surface ->
                     pendingSurfaceProvider = surface

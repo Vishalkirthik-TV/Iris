@@ -4,18 +4,23 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.location.Location
 import android.location.LocationManager
+import android.os.Build
+import android.os.CancellationSignal
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import kotlin.coroutines.resume
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -174,21 +179,87 @@ class AccessibleRoutePlanner(context: Context) {
     fun getLastKnownLocation(): GeoPoint? {
         return try {
             val mgr = appContext.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return null
-            val providers = listOf(
-                LocationManager.GPS_PROVIDER,
-                LocationManager.NETWORK_PROVIDER,
-                LocationManager.PASSIVE_PROVIDER,
-            )
+            val providers = buildList {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) add(LocationManager.FUSED_PROVIDER)
+                add(LocationManager.GPS_PROVIDER)
+                add(LocationManager.NETWORK_PROVIDER)
+                add(LocationManager.PASSIVE_PROVIDER)
+            }
             var best: Location? = null
             for (p in providers) {
                 val loc = try {
                     mgr.getLastKnownLocation(p)
-                } catch (_: SecurityException) {
+                } catch (_: Throwable) {
                     null
                 } ?: continue
-                if (best == null || loc.accuracy < best.accuracy) best = loc
+                if (best == null || loc.time > best.time) best = loc
             }
             best?.let { GeoPoint(it.latitude, it.longitude) }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    /**
+     * Actively requests a fresh current location fix (Fused -> Network -> GPS) with a 4.5s timeout,
+     * falling back to last known location if needed.
+     */
+    @SuppressLint("MissingPermission")
+    suspend fun fetchCurrentLocation(): GeoPoint? = withContext(Dispatchers.IO) {
+        val mgr = appContext.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+            ?: return@withContext null
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val providers = buildList {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && mgr.allProviders.contains(LocationManager.FUSED_PROVIDER)) {
+                    add(LocationManager.FUSED_PROVIDER)
+                }
+                if (mgr.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) add(LocationManager.NETWORK_PROVIDER)
+                if (mgr.isProviderEnabled(LocationManager.GPS_PROVIDER)) add(LocationManager.GPS_PROVIDER)
+            }
+            for (provider in providers) {
+                val loc = withTimeoutOrNull(4_500L) {
+                    suspendCancellableCoroutine<Location?> { cont ->
+                        val signal = CancellationSignal()
+                        cont.invokeOnCancellation { signal.cancel() }
+                        try {
+                            mgr.getCurrentLocation(provider, signal, appContext.mainExecutor) { result ->
+                                if (cont.isActive) cont.resume(result)
+                            }
+                        } catch (_: Throwable) {
+                            if (cont.isActive) cont.resume(null)
+                        }
+                    }
+                }
+                if (loc != null) {
+                    return@withContext GeoPoint(loc.latitude, loc.longitude)
+                }
+            }
+        }
+        getLastKnownLocation()
+    }
+
+    /** Reverse-geocodes the user's current coordinates into a human-readable neighborhood/city label. */
+    suspend fun describeLocation(point: GeoPoint): String? = withContext(Dispatchers.IO) {
+        try {
+            val url = "https://nominatim.openstreetmap.org/reverse?lat=${point.lat}&lon=${point.lon}&format=json&zoom=16"
+            val obj = JSONObject(httpGet(url))
+            val addr = obj.optJSONObject("address")
+            if (addr != null) {
+                val area = addr.optString("suburb").ifEmpty {
+                    addr.optString("neighbourhood").ifEmpty {
+                        addr.optString("road")
+                    }
+                }
+                val city = addr.optString("city").ifEmpty {
+                    addr.optString("town").ifEmpty {
+                        addr.optString("state_district")
+                    }
+                }
+                val combined = listOf(area, city).filter { it.isNotBlank() }.joinToString(", ")
+                if (combined.isNotBlank()) return@withContext combined
+            }
+            obj.optString("display_name", "").split(",").take(2).joinToString(",").trim().ifEmpty { null }
         } catch (_: Throwable) {
             null
         }
@@ -200,15 +271,26 @@ class AccessibleRoutePlanner(context: Context) {
             if (trimmed.isEmpty()) return@withContext emptyList<PlaceResult>() to false
             try {
                 val encoded = URLEncoder.encode(trimmed, "UTF-8")
-                val bias = if (origin != null) {
-                    val d = 0.08
-                    "&viewbox=${origin.lon - d},${origin.lat + d},${origin.lon + d},${origin.lat - d}"
-                } else {
-                    ""
+                var arr = JSONArray()
+                if (origin != null) {
+                    // Try tight local 6km bounding box first, then 25km, so results are genuinely nearby.
+                    for (delta in listOf(0.055, 0.22)) {
+                        val viewbox = "${origin.lon - delta},${origin.lat + delta},${origin.lon + delta},${origin.lat - delta}"
+                        val url = "https://nominatim.openstreetmap.org/search?q=$encoded&format=json&limit=6&viewbox=$viewbox&bounded=1"
+                        arr = JSONArray(httpGet(url))
+                        if (arr.length() > 0) break
+                    }
                 }
-                val url = "https://nominatim.openstreetmap.org/search?q=$encoded&format=json&limit=5$bias"
-                val raw = httpGet(url)
-                val arr = JSONArray(raw)
+                if (arr.length() == 0) {
+                    val bias = if (origin != null) {
+                        val d = 0.25
+                        "&viewbox=${origin.lon - d},${origin.lat + d},${origin.lon + d},${origin.lat - d}"
+                    } else {
+                        ""
+                    }
+                    val url = "https://nominatim.openstreetmap.org/search?q=$encoded&format=json&limit=6$bias"
+                    arr = JSONArray(httpGet(url))
+                }
                 val results = ArrayList<PlaceResult>(arr.length())
                 for (i in 0 until arr.length()) {
                     val obj = arr.getJSONObject(i)
