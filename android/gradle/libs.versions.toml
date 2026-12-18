@@ -10,6 +10,8 @@ camerax = "1.4.1"
 litert = "1.0.1"
 mlkitText = "16.0.1"
 mediapipeVision = "0.10.14"
+vosk = "0.3.47"
+jna = "5.13.0"
 junit = "4.13.2"
 
 [libraries]
@@ -35,6 +37,9 @@ litert-gpu = { group = "com.google.ai.edge.litert", name = "litert-gpu", version
 litert-gpu-api = { group = "com.google.ai.edge.litert", name = "litert-gpu-api", version.ref = "litert" }
 mlkit-text-recognition = { group = "com.google.mlkit", name = "text-recognition", version.ref = "mlkitText" }
 mediapipe-tasks-vision = { group = "com.google.mediapipe", name = "tasks-vision", version.ref = "mediapipeVision" }
+mediapipe-tasks-text = { group = "com.google.mediapipe", name = "tasks-text", version.ref = "mediapipeVision" }
+vosk-android = { group = "com.alphacephei", name = "vosk-android", version.ref = "vosk" }
+jna-aar = { group = "net.java.dev.jna", name = "jna", version.ref = "jna" }
 
 kotlinx-coroutines-android = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-android", version.ref = "coroutines" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }

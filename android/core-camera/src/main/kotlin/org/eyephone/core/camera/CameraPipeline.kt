@@ -5,6 +5,7 @@ import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.os.SystemClock
 import android.util.Size
+import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
@@ -26,6 +27,11 @@ class CameraPipeline(private val context: Context) {
         Thread(runnable, "eyePhone-CameraAnalysis").apply { priority = Thread.NORM_PRIORITY + 1 }
     }
     private var cameraProvider: ProcessCameraProvider? = null
+    @Volatile private var boundCamera: Camera? = null
+    @Volatile private var torchEnabledState: Boolean = false
+
+    val hasFlashUnit: Boolean
+        get() = boundCamera?.cameraInfo?.hasFlashUnit() == true
 
     @Volatile
     var targetFps: Int = 12
@@ -58,7 +64,21 @@ class CameraPipeline(private val context: Context) {
         )
     }
 
+    fun setTorchEnabled(enabled: Boolean) {
+        if (torchEnabledState == enabled) return
+        val cam = boundCamera ?: return
+        if (!cam.cameraInfo.hasFlashUnit()) return
+        try {
+            cam.cameraControl.enableTorch(enabled)
+            torchEnabledState = enabled
+        } catch (_: Throwable) {
+        }
+    }
+
     fun stop() {
+        setTorchEnabled(false)
+        torchEnabledState = false
+        boundCamera = null
         cameraProvider?.unbindAll()
     }
 
@@ -111,7 +131,7 @@ class CameraPipeline(private val context: Context) {
             }
         }
 
-        if (surfaceProvider != null) {
+        boundCamera = if (surfaceProvider != null) {
             val preview = Preview.Builder()
                 .setResolutionSelector(resolutionSelector)
                 .build()
@@ -120,6 +140,7 @@ class CameraPipeline(private val context: Context) {
         } else {
             provider.bindToLifecycle(lifecycleOwner, selector, analysis)
         }
+        torchEnabledState = false
     }
 
     private fun queryRearVerticalFovRad(): Float {

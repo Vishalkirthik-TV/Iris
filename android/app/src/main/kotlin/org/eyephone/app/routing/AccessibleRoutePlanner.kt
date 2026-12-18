@@ -21,6 +21,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import org.eyephone.core.tracker.NavWaypoint
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -57,6 +58,7 @@ data class AccessibleRouteOption(
     val turnCount: Int,
     val safetyHighlights: List<String>,
     val steps: List<RouteStep>,
+    val waypoints: List<NavWaypoint> = emptyList(),
     val isRecommended: Boolean = false,
     val isOfflineEstimate: Boolean = false,
 )
@@ -269,46 +271,86 @@ class AccessibleRoutePlanner(context: Context) {
         withContext(Dispatchers.IO) {
             val trimmed = query.trim()
             if (trimmed.isEmpty()) return@withContext emptyList<PlaceResult>() to false
+            val effectiveOrigin = origin ?: getLastKnownLocation()
+            val explicitCityQuery = trimmed.contains(",") || trimmed.lowercase().contains(" in ")
+            val maxNearbyMeters = if (explicitCityQuery) 120_000 else 35_000
             try {
                 val encoded = URLEncoder.encode(trimmed, "UTF-8")
-                var arr = JSONArray()
-                if (origin != null) {
-                    // Try tight local 6km bounding box first, then 25km, so results are genuinely nearby.
+                val combined = ArrayList<PlaceResult>(12)
+
+                // 1. Primary: Photon (OpenStreetMap's native lat/lon-biased geocoder) for accurate nearby POIs.
+                if (effectiveOrigin != null) {
+                    try {
+                        val photonUrl =
+                            "https://photon.komoot.io/api/?q=$encoded&lat=${effectiveOrigin.lat}&lon=${effectiveOrigin.lon}&limit=10"
+                        val root = JSONObject(httpGet(photonUrl))
+                        val features = root.optJSONArray("features")
+                        if (features != null) {
+                            for (i in 0 until features.length()) {
+                                val f = features.getJSONObject(i)
+                                val coords = f.optJSONObject("geometry")?.optJSONArray("coordinates") ?: continue
+                                if (coords.length() < 2) continue
+                                val pt = GeoPoint(coords.getDouble(1), coords.getDouble(0))
+                                val props = f.optJSONObject("properties")
+                                val name = props?.optString("name")?.takeIf { it.isNotBlank() }
+                                    ?: props?.optString("street")?.takeIf { it.isNotBlank() }
+                                    ?: trimmed
+                                val sub = listOfNotNull(
+                                    props?.optString("street")?.takeIf { it.isNotBlank() && it != name },
+                                    props?.optString("district")?.takeIf { it.isNotBlank() },
+                                    props?.optString("city")?.takeIf { it.isNotBlank() },
+                                    props?.optString("state")?.takeIf { it.isNotBlank() },
+                                ).take(2).joinToString(", ")
+                                val dist = AccessibleRouteScorer.haversineMeters(effectiveOrigin, pt)
+                                if (dist <= maxNearbyMeters) {
+                                    combined.add(PlaceResult(name, sub, pt, dist))
+                                }
+                            }
+                        }
+                    } catch (_: Throwable) {
+                        // Fall through cleanly to bounded Nominatim.
+                    }
+                }
+
+                // 2. Secondary: Strictly bounded Nominatim (6 km -> 25 km) around current location.
+                if (combined.size < 3 && effectiveOrigin != null) {
                     for (delta in listOf(0.055, 0.22)) {
-                        val viewbox = "${origin.lon - delta},${origin.lat + delta},${origin.lon + delta},${origin.lat - delta}"
-                        val url = "https://nominatim.openstreetmap.org/search?q=$encoded&format=json&limit=6&viewbox=$viewbox&bounded=1"
-                        arr = JSONArray(httpGet(url))
-                        if (arr.length() > 0) break
+                        val viewbox =
+                            "${effectiveOrigin.lon - delta},${effectiveOrigin.lat + delta},${effectiveOrigin.lon + delta},${effectiveOrigin.lat - delta}"
+                        val url =
+                            "https://nominatim.openstreetmap.org/search?q=$encoded&format=json&limit=8&viewbox=$viewbox&bounded=1"
+                        val arr = JSONArray(httpGet(url))
+                        parseNominatimArray(arr, trimmed, effectiveOrigin, maxNearbyMeters, combined)
+                        if (combined.isNotEmpty()) break
                     }
                 }
-                if (arr.length() == 0) {
-                    val bias = if (origin != null) {
-                        val d = 0.25
-                        "&viewbox=${origin.lon - d},${origin.lat + d},${origin.lon + d},${origin.lat - d}"
-                    } else {
-                        ""
+
+                // 3. Only use unbounded Nominatim when no GPS origin is available OR the user named a specific city.
+                if (combined.isEmpty() && (effectiveOrigin == null || explicitCityQuery)) {
+                    val url = "https://nominatim.openstreetmap.org/search?q=$encoded&format=json&limit=6"
+                    val arr = JSONArray(httpGet(url))
+                    parseNominatimArray(arr, trimmed, effectiveOrigin, Int.MAX_VALUE, combined)
+                }
+
+                // Deduplicate very close duplicates (~50m) and sort strictly closest-first.
+                val deduped = ArrayList<PlaceResult>(combined.size)
+                val sorted = if (effectiveOrigin != null) {
+                    combined.sortedBy { it.distanceMeters ?: Int.MAX_VALUE }
+                } else {
+                    combined
+                }
+                for (item in sorted) {
+                    val duplicate = deduped.any { existing ->
+                        existing.name.equals(item.name, ignoreCase = true) &&
+                            AccessibleRouteScorer.haversineMeters(existing.location, item.location) < 60
                     }
-                    val url = "https://nominatim.openstreetmap.org/search?q=$encoded&format=json&limit=6$bias"
-                    arr = JSONArray(httpGet(url))
+                    if (!duplicate) deduped.add(item)
+                    if (deduped.size >= 6) break
                 }
-                val results = ArrayList<PlaceResult>(arr.length())
-                for (i in 0 until arr.length()) {
-                    val obj = arr.getJSONObject(i)
-                    val displayName = obj.optString("display_name", trimmed)
-                    val parts = displayName.split(",").map { it.trim() }.filter { it.isNotEmpty() }
-                    val shortName = parts.firstOrNull() ?: trimmed
-                    val subtitle = parts.drop(1).take(2).joinToString(", ")
-                    val point = GeoPoint(obj.getDouble("lat"), obj.getDouble("lon"))
-                    val dist = origin?.let { AccessibleRouteScorer.haversineMeters(it, point) }
-                    results.add(PlaceResult(shortName, subtitle, point, dist))
-                }
-                if (origin != null) {
-                    results.sortBy { it.distanceMeters ?: Int.MAX_VALUE }
-                }
-                results to false
+                deduped to false
             } catch (_: Throwable) {
                 // Offline fallback so search remains useful without internet.
-                val fallbackOrigin = origin ?: GeoPoint(12.9716, 77.5946)
+                val fallbackOrigin = effectiveOrigin ?: GeoPoint(12.9716, 77.5946)
                 val offlineTarget = GeoPoint(fallbackOrigin.lat + 0.0042, fallbackOrigin.lon + 0.0028)
                 val fallback = listOf(
                     PlaceResult(
@@ -321,6 +363,27 @@ class AccessibleRoutePlanner(context: Context) {
                 fallback to true
             }
         }
+
+    private fun parseNominatimArray(
+        arr: JSONArray,
+        fallbackName: String,
+        origin: GeoPoint?,
+        maxDistanceMeters: Int,
+        out: MutableList<PlaceResult>,
+    ) {
+        for (i in 0 until arr.length()) {
+            val obj = arr.getJSONObject(i)
+            val displayName = obj.optString("display_name", fallbackName)
+            val parts = displayName.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+            val shortName = parts.firstOrNull() ?: fallbackName
+            val subtitle = parts.drop(1).take(2).joinToString(", ")
+            val point = GeoPoint(obj.getDouble("lat"), obj.getDouble("lon"))
+            val dist = origin?.let { AccessibleRouteScorer.haversineMeters(it, point) }
+            if (dist == null || dist <= maxDistanceMeters) {
+                out.add(PlaceResult(shortName, subtitle, point, dist))
+            }
+        }
+    }
 
     suspend fun planLowObstaclePaths(
         origin: GeoPoint?,
@@ -343,6 +406,7 @@ class AccessibleRoutePlanner(context: Context) {
                 val durMin = (route.optDouble("duration", 60.0) / 60.0).roundToInt().coerceAtLeast(1)
                 val legs = route.optJSONArray("legs")
                 val steps = ArrayList<RouteStep>()
+                val waypoints = ArrayList<NavWaypoint>()
                 val streets = ArrayList<String>()
 
                 if (legs != null && legs.length() > 0) {
@@ -363,8 +427,27 @@ class AccessibleRoutePlanner(context: Context) {
                                 null
                             }
                             steps.add(RouteStep(instruction, stepDist, caution))
+                            val locArr = maneuver?.optJSONArray("location")
+                            if (locArr != null && locArr.length() >= 2) {
+                                val wpLon = locArr.optDouble(0, destination.location.lon)
+                                val wpLat = locArr.optDouble(1, destination.location.lat)
+                                // Skip the very first "depart" point at user's feet so navigation targets the next turn.
+                                if (sIdx > 0 || rawSteps.length() == 1) {
+                                    waypoints.add(NavWaypoint(wpLat, wpLon, instruction, stepDist, caution))
+                                }
+                            }
                         }
                     }
+                }
+                if (waypoints.isEmpty()) {
+                    waypoints.add(
+                        NavWaypoint(
+                            lat = destination.location.lat,
+                            lon = destination.location.lon,
+                            instruction = "Arrive at ${destination.name}",
+                            distanceMeters = distM,
+                        ),
+                    )
                 }
 
                 val (score, crossings, highlights) = AccessibleRouteScorer.scoreRoute(distM, steps, streets)
@@ -385,6 +468,7 @@ class AccessibleRoutePlanner(context: Context) {
                         turnCount = steps.size,
                         safetyHighlights = highlights,
                         steps = steps.take(12),
+                        waypoints = waypoints,
                         isOfflineEstimate = false,
                     ),
                 )
@@ -450,6 +534,20 @@ class AccessibleRoutePlanner(context: Context) {
                     "Connect to internet for live street-level OSM routing",
                 ),
                 steps = calmSteps,
+                waypoints = listOf(
+                    NavWaypoint(
+                        lat = (start.lat + destination.location.lat) * 0.5,
+                        lon = (start.lon + destination.location.lon) * 0.5,
+                        instruction = "Continue along calmer sidewalk toward ${destination.name}",
+                        distanceMeters = safeM / 2,
+                    ),
+                    NavWaypoint(
+                        lat = destination.location.lat,
+                        lon = destination.location.lon,
+                        instruction = "Arrive at ${destination.name}",
+                        distanceMeters = safeM / 2,
+                    ),
+                ),
                 isRecommended = true,
                 isOfflineEstimate = true,
             ),
@@ -468,6 +566,14 @@ class AccessibleRoutePlanner(context: Context) {
                     "More driveway and main-road crossings",
                 ),
                 steps = directSteps,
+                waypoints = listOf(
+                    NavWaypoint(
+                        lat = destination.location.lat,
+                        lon = destination.location.lon,
+                        instruction = "Arrive at ${destination.name}",
+                        distanceMeters = straightM,
+                    ),
+                ),
                 isRecommended = false,
                 isOfflineEstimate = true,
             ),

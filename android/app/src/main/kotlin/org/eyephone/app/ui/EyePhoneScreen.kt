@@ -5,7 +5,6 @@ import android.view.ViewGroup
 import androidx.camera.core.Preview
 import androidx.camera.view.PreviewView
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -17,14 +16,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -52,6 +49,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -63,18 +62,26 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import org.eyephone.app.AudioAlertMode
 import org.eyephone.app.ReflexUiState
+import org.eyephone.app.routing.AccessibleRouteOption
 import org.eyephone.app.routing.AccessibleRoutePlanner
+import org.eyephone.app.routing.GeoPoint
+import org.eyephone.app.routing.LiveNavUiState
 import org.eyephone.app.touchscreen.TouchscreenMode
 import org.eyephone.app.touchscreen.TouchscreenUiState
+import org.eyephone.app.voice.VoiceAgentStatus
+import org.eyephone.app.voice.VoiceAgentUiState
 import org.eyephone.core.perception.DepthView
 import org.eyephone.core.perception.DetectorStatus
 import org.eyephone.core.perception.SurfaceView
 import org.eyephone.core.tracker.DecisionSource
 import org.eyephone.core.tracker.HazardSeverity
 import org.eyephone.core.tracker.HorizontalSector
+import org.eyephone.core.tracker.NavGuidanceMode
 import org.eyephone.core.tracker.NavigationDecision
 import org.eyephone.core.tracker.Point2D
 import org.eyephone.core.tracker.TrackedHazard
+import org.eyephone.core.tracker.TurnDirection
+import org.eyephone.core.tracker.UserProfile
 
 @Composable
 fun EyePhoneScreen(
@@ -82,15 +89,43 @@ fun EyePhoneScreen(
     surfaceViews: StateFlow<SurfaceView?>,
     state: ReflexUiState,
     touchState: TouchscreenUiState,
+    navState: LiveNavUiState,
+    voiceState: VoiceAgentUiState,
+    userProfile: UserProfile,
+    showProfileScreen: Boolean,
+    showSightedHud: Boolean,
+    onToggleSightedHud: () -> Unit,
+    onActiveTabChanged: (AppDestination) -> Unit,
+    externalRouteSearchQuery: String?,
+    onConsumeExternalRouteSearch: () -> Unit,
+    pendingRouteVoiceAction: Pair<Int, RouteVoiceAction>?,
+    onConsumeRouteVoiceAction: () -> Unit,
+    onSpeakRouteFeedback: (String) -> Unit,
+    routeLocationRefreshNonce: Int,
+    hasMicPermission: Boolean,
+    requestedTab: AppDestination?,
+    onConsumeRequestedTab: () -> Unit,
+    onOpenProfile: () -> Unit,
+    onCloseProfile: () -> Unit,
+    onSaveProfile: (UserProfile) -> Unit,
+    onReadProfileAloud: () -> Unit,
+    onToggleHeyIris: () -> Unit,
+    onRunVoiceTestCommand: (String) -> Unit,
     touchFingertip: StateFlow<Point2D?>,
     routePlanner: AccessibleRoutePlanner,
     hasLocationPermission: Boolean,
     onRequestPermission: () -> Unit,
     onRequestLocationPermission: () -> Unit,
+    onLaunchVoiceDestination: () -> Unit,
+    onStartRouteNavigation: (String, AccessibleRouteOption, GeoPoint?) -> Unit,
+    onStopRouteNavigation: () -> Unit,
+    onSetNavGuidanceMode: (NavGuidanceMode) -> Unit,
+    onTestNavDirectionHaptic: (TurnDirection) -> Unit,
     onToggleReflex: (Preview.SurfaceProvider?) -> Unit,
     onStartReflexIfNeeded: (Preview.SurfaceProvider?) -> Unit,
     onCycleAudioMode: () -> Unit,
     onToggleDecisionAudio: () -> Unit,
+    onToggleAutoTorch: () -> Unit,
     onPlayCalibrationPing: () -> Unit,
     onStartTouchCamera: (Preview.SurfaceProvider?) -> Unit,
     onStopTouchCamera: () -> Unit,
@@ -104,13 +139,21 @@ fun EyePhoneScreen(
     onSimulateTouchFingertip: (Point2D) -> Unit,
 ) {
     var currentTab by remember { mutableStateOf(AppDestination.HOME) }
-    var showSightedHud by remember { mutableStateOf(false) }
+    var showSplash by remember { mutableStateOf(true) }
     var surfaceProvider by remember { mutableStateOf<Preview.SurfaceProvider?>(null) }
     var activeDestinationName by remember { mutableStateOf<String?>(null) }
 
+    LaunchedEffect(requestedTab) {
+        if (requestedTab != null) {
+            currentTab = requestedTab
+            onActiveTabChanged(requestedTab)
+            onConsumeRequestedTab()
+        }
+    }
+
     val ambientAccent = when {
         !state.isRunning -> IrisPalette.Cyan
-        state.navigationDecision?.severity == HazardSeverity.CRITICAL -> IrisPalette.Crimson
+        state.navigationDecision?.severity == HazardSeverity.CRITICAL -> IrisPalette.Coral
         state.navigationDecision?.severity == HazardSeverity.URGENT -> IrisPalette.Amber
         else -> IrisPalette.Mint
     }
@@ -119,83 +162,165 @@ fun EyePhoneScreen(
         isRunning = state.isRunning,
         accentColor = ambientAccent,
     ) {
-        Box(
+        // Root flex Column guarantees ZERO overlapping between scrolling content and bottom tab bar.
+        Column(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding(),
         ) {
-            when (currentTab) {
-                AppDestination.HOME -> HomeTab(
-                    state = state,
-                    ambientAccent = ambientAccent,
-                    activeDestinationName = activeDestinationName,
-                    onOpenIris = { currentTab = AppDestination.IRIS },
-                    onOpenRoutes = { currentTab = AppDestination.ROUTES },
-                    onOpenSettings = { currentTab = AppDestination.SETTINGS },
-                    onQuickStartIris = {
-                        currentTab = AppDestination.IRIS
-                        onStartReflexIfNeeded(if (showSightedHud) surfaceProvider else null)
-                    },
-                )
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+            ) {
+                if (showProfileScreen) {
+                    ProfileScreen(
+                        profile = userProfile,
+                        voiceState = voiceState,
+                        hasMicPermission = hasMicPermission,
+                        onBack = onCloseProfile,
+                        onSaveProfile = onSaveProfile,
+                        onReadProfileAloud = onReadProfileAloud,
+                        onToggleHeyIris = onToggleHeyIris,
+                        onRunVoiceTestCommand = onRunVoiceTestCommand,
+                    )
+                } else when (currentTab) {
+                    AppDestination.HOME -> HomeTab(
+                        state = state,
+                        voiceState = voiceState,
+                        userProfile = userProfile,
+                        ambientAccent = ambientAccent,
+                        activeDestinationName = activeDestinationName,
+                        onOpenIris = { currentTab = AppDestination.IRIS; onActiveTabChanged(AppDestination.IRIS) },
+                        onOpenRoutes = { currentTab = AppDestination.ROUTES; onActiveTabChanged(AppDestination.ROUTES) },
+                        onOpenSettings = { currentTab = AppDestination.SETTINGS; onActiveTabChanged(AppDestination.SETTINGS) },
+                        onOpenProfile = onOpenProfile,
+                        onToggleHeyIris = onToggleHeyIris,
+                        onQuickStartIris = {
+                            currentTab = AppDestination.IRIS
+                            onActiveTabChanged(AppDestination.IRIS)
+                            onStartReflexIfNeeded(if (showSightedHud) surfaceProvider else null)
+                        },
+                    )
 
-                AppDestination.IRIS -> IrisLiveTab(
-                    state = state,
-                    depthViews = depthViews,
-                    surfaceViews = surfaceViews,
-                    ambientAccent = ambientAccent,
-                    activeDestinationName = activeDestinationName,
-                    showSightedHud = showSightedHud,
-                    onToggleSightedHud = { showSightedHud = !showSightedHud },
-                    onSurfaceReady = { surfaceProvider = it },
-                    onRequestPermission = onRequestPermission,
-                    onToggleReflex = { onToggleReflex(if (showSightedHud) surfaceProvider else null) },
-                    onClearDestination = { activeDestinationName = null },
-                )
+                    AppDestination.IRIS -> IrisLiveTab(
+                        state = state,
+                        depthViews = depthViews,
+                        surfaceViews = surfaceViews,
+                        ambientAccent = ambientAccent,
+                        activeDestinationName = activeDestinationName,
+                        showSightedHud = showSightedHud,
+                        onToggleSightedHud = onToggleSightedHud,
+                        onSurfaceReady = { surfaceProvider = it },
+                        onRequestPermission = onRequestPermission,
+                        onToggleReflex = { onToggleReflex(if (showSightedHud) surfaceProvider else null) },
+                        onClearDestination = { activeDestinationName = null },
+                    )
 
-                AppDestination.ROUTES -> RoutePlannerScreen(
-                    planner = routePlanner,
-                    hasLocationPermission = hasLocationPermission,
-                    onRequestLocationPermission = onRequestLocationPermission,
-                    onWalkWithIris = { destName ->
-                        activeDestinationName = destName
-                        currentTab = AppDestination.IRIS
-                        onStartReflexIfNeeded(if (showSightedHud) surfaceProvider else null)
-                    },
-                )
+                    AppDestination.ROUTES -> RoutePlannerScreen(
+                        planner = routePlanner,
+                        navState = navState,
+                        hasLocationPermission = hasLocationPermission,
+                        externalSearchQuery = externalRouteSearchQuery,
+                        onConsumeExternalSearch = onConsumeExternalRouteSearch,
+                        pendingVoiceAction = pendingRouteVoiceAction,
+                        onConsumeVoiceAction = onConsumeRouteVoiceAction,
+                        onSpeakFeedback = onSpeakRouteFeedback,
+                        isVisionReflexActive = state.isRunning,
+                        visionObstacleMessage = state.navigationDecision?.message ?: "Scanning path ahead…",
+                        locationRefreshNonce = routeLocationRefreshNonce,
+                        onRequestLocationPermission = onRequestLocationPermission,
+                        onLaunchVoiceDestination = onLaunchVoiceDestination,
+                        onStartRouteNavigation = { destName, option, origin ->
+                            activeDestinationName = destName
+                            onStartRouteNavigation(destName, option, origin)
+                        },
+                        onStopRouteNavigation = onStopRouteNavigation,
+                        onSetNavGuidanceMode = onSetNavGuidanceMode,
+                        onTestDirectionHaptic = onTestNavDirectionHaptic,
+                        onWalkWithIris = { destName ->
+                            activeDestinationName = destName
+                            currentTab = AppDestination.IRIS
+                            onActiveTabChanged(AppDestination.IRIS)
+                            onStartReflexIfNeeded(if (showSightedHud) surfaceProvider else null)
+                        },
+                    )
 
-                AppDestination.TOUCH -> InvisibleTouchscreenScreen(
-                    state = touchState,
-                    liveFingertip = touchFingertip,
-                    hasCameraPermission = state.hasCameraPermission,
-                    onRequestCameraPermission = onRequestPermission,
-                    onStartCamera = onStartTouchCamera,
-                    onStopCamera = onStopTouchCamera,
-                    onSetMode = onSetTouchMode,
-                    onSelectPanel = onSelectTouchPanel,
-                    onSelectTargetControl = onSelectTouchTarget,
-                    onRegisterPanel = onRegisterTouchPanel,
-                    onAddSamplePanel = onAddSampleTouchPanel,
-                    onDeletePanel = onDeleteTouchPanel,
-                    onToggleSpeech = onToggleTouchSpeech,
-                    onSimulateFingertip = onSimulateTouchFingertip,
-                )
+                    AppDestination.TOUCH -> InvisibleTouchscreenScreen(
+                        state = touchState,
+                        liveFingertip = touchFingertip,
+                        hasCameraPermission = state.hasCameraPermission,
+                        onRequestCameraPermission = onRequestPermission,
+                        onStartCamera = onStartTouchCamera,
+                        onStopCamera = onStopTouchCamera,
+                        onSetMode = onSetTouchMode,
+                        onSelectPanel = onSelectTouchPanel,
+                        onSelectTargetControl = onSelectTouchTarget,
+                        onRegisterPanel = onRegisterTouchPanel,
+                        onAddSamplePanel = onAddSampleTouchPanel,
+                        onDeletePanel = onDeleteTouchPanel,
+                        onToggleSpeech = onToggleTouchSpeech,
+                        onSimulateFingertip = onSimulateTouchFingertip,
+                    )
 
-                AppDestination.SETTINGS -> SettingsTab(
-                    state = state,
-                    showSightedHud = showSightedHud,
-                    onToggleSightedHud = { showSightedHud = !showSightedHud },
-                    onCycleAudioMode = onCycleAudioMode,
-                    onToggleDecisionAudio = onToggleDecisionAudio,
-                    onPlayCalibrationPing = onPlayCalibrationPing,
-                )
+                    AppDestination.SETTINGS -> SettingsTab(
+                        state = state,
+                        showSightedHud = showSightedHud,
+                        onToggleSightedHud = onToggleSightedHud,
+                        onCycleAudioMode = onCycleAudioMode,
+                        onToggleDecisionAudio = onToggleDecisionAudio,
+                        onToggleAutoTorch = onToggleAutoTorch,
+                        onPlayCalibrationPing = onPlayCalibrationPing,
+                    )
+                }
+
+                // Floating "Hey Iris" command-listening pill across all screens
+                if (voiceState.status == VoiceAgentStatus.LISTENING_COMMAND) {
+                    LiquidGlassCard(
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = 8.dp, start = 20.dp, end = 20.dp),
+                        cornerRadius = 999.dp,
+                        tint = Color(0xF00B1F26),
+                        accentBorder = IrisPalette.Mint,
+                        contentPadding = 10.dp,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.padding(horizontal = 6.dp),
+                        ) {
+                            PulsingStatusDot(color = IrisPalette.Mint, isPulsing = true, size = 8.dp)
+                            Text(
+                                text = if (voiceState.liveTranscript.isNotBlank()) {
+                                    "Hey Iris · \"${voiceState.liveTranscript}\""
+                                } else {
+                                    "Hey Iris · Listening…"
+                                },
+                                color = IrisPalette.TextPrimary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
             }
 
             IrisBottomNavBar(
                 current = currentTab,
                 isIrisRunning = state.isRunning,
-                onSelect = { currentTab = it },
-                modifier = Modifier.align(Alignment.BottomCenter),
+                onSelect = { dest ->
+                    onCloseProfile()
+                    currentTab = dest
+                    onActiveTabChanged(dest)
+                },
             )
+        }
+
+        if (showSplash) {
+            IrisLoadingScreen(onFinished = { showSplash = false })
         }
     }
 }
@@ -203,126 +328,246 @@ fun EyePhoneScreen(
 @Composable
 private fun HomeTab(
     state: ReflexUiState,
+    voiceState: VoiceAgentUiState,
+    userProfile: UserProfile,
     ambientAccent: Color,
     activeDestinationName: String?,
     onOpenIris: () -> Unit,
     onOpenRoutes: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenProfile: () -> Unit,
+    onToggleHeyIris: () -> Unit,
     onQuickStartIris: () -> Unit,
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 112.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         item(key = "home_header") {
-            HeaderBar(title = "Iris", subtitle = "Offline O&M Companion", isRunning = state.isRunning, accent = ambientAccent)
+            BrandHeaderBar(isRunning = state.isRunning, accent = ambientAccent)
         }
 
         item(key = "home_safety") {
             SafetyCompanionPill()
         }
 
+        // Hey Iris · Voice Agent Card matching mockup
+        item(key = "home_voice_profile_card") {
+            LiquidGlassCard(
+                modifier = Modifier.fillMaxWidth(),
+                cornerRadius = 16.dp,
+                contentPadding = 16.dp,
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            PulsingStatusDot(
+                                color = if (voiceState.status == VoiceAgentStatus.LISTENING_COMMAND) IrisPalette.Mint else IrisPalette.Indigo,
+                                isPulsing = voiceState.isListeningEnabled,
+                                size = 8.dp,
+                            )
+                            Text(
+                                text = "Hey Iris · Voice Agent",
+                                color = IrisPalette.TextPrimary,
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                        GlassBadge(
+                            text = if (voiceState.isListeningEnabled) "LISTENING" else "PAUSED",
+                            color = if (voiceState.isListeningEnabled) IrisPalette.Indigo else IrisPalette.TextTertiary,
+                        )
+                    }
+
+                    Text(
+                        text = if (voiceState.liveTranscript.isNotBlank()) {
+                            "Heard: \"${voiceState.liveTranscript}\""
+                        } else {
+                            "Say \"Hey Iris, open my profile\" or \"Hey Iris, read my profile\""
+                        },
+                        color = IrisPalette.TextSecondary,
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp,
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        TactileGlassButton(
+                            onClick = onToggleHeyIris,
+                            contentDescriptionText = if (voiceState.isListeningEnabled) "Pause Hey Iris listening" else "Start Hey Iris offline listening",
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp),
+                            cornerRadius = 12.dp,
+                            contentPadding = 10.dp,
+                        ) {
+                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = if (voiceState.isListeningEnabled) "Pause Hey Iris" else "Start Hey Iris",
+                                    color = IrisPalette.TextPrimary,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                        }
+                        TactileGlassButton(
+                            onClick = onOpenProfile,
+                            contentDescriptionText = "Open my profile screen",
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp),
+                            cornerRadius = 12.dp,
+                            glowAccent = IrisPalette.Indigo,
+                            contentPadding = 10.dp,
+                        ) {
+                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = if (userProfile.name.isNotBlank()) "Profile · ${userProfile.name}" else "My Profile",
+                                    color = IrisPalette.TextPrimary,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Solid Tactile Emerald Gradient Hero Card: Launch Iris Vision
         item(key = "home_iris_card") {
-            TactileGlassButton(
+            TactileGradientButton(
                 onClick = if (state.isRunning) onOpenIris else onQuickStartIris,
                 contentDescriptionText = if (state.isRunning) {
                     "Open live Iris camera and obstacle detection"
                 } else {
-                    "Start Iris live offline obstacle guidance"
+                    "Launch Iris Vision 3-model offline detection and alerts"
                 },
+                topColor = IrisPalette.MintTop,
+                bottomColor = IrisPalette.MintBottom,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(104.dp),
-                cornerRadius = 28.dp,
-                tint = if (state.isRunning) Color(0xCC0E251F) else Color(0xCC0D1B2A),
-                glowAccent = if (state.isRunning) IrisPalette.Mint else IrisPalette.Cyan,
+                    .height(92.dp),
+                cornerRadius = 16.dp,
                 contentPadding = 18.dp,
             ) {
                 Row(
                     modifier = Modifier.fillMaxSize(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(54.dp)
-                            .clip(CircleShape)
-                            .background((if (state.isRunning) IrisPalette.Mint else IrisPalette.Cyan).copy(alpha = 0.22f))
-                            .border(
-                                1.dp,
-                                (if (state.isRunning) IrisPalette.Mint else IrisPalette.Cyan).copy(alpha = 0.7f),
-                                CircleShape,
-                            ),
-                        contentAlignment = Alignment.Center,
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
                     ) {
-                        PulsingStatusDot(
-                            color = if (state.isRunning) IrisPalette.Mint else IrisPalette.Cyan,
-                            isPulsing = state.isRunning,
-                            size = 16.dp,
-                        )
-                    }
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Text(
                             text = if (state.isRunning) "Iris Vision Active" else "Launch Iris Vision",
-                            color = IrisPalette.TextPrimary,
-                            fontSize = 21.sp,
-                            fontWeight = FontWeight.Bold,
+                            color = IrisPalette.TextOnBrand,
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.ExtraBold,
                             letterSpacing = (-0.4).sp,
                         )
                         Text(
                             text = if (state.isRunning) {
                                 state.navigationDecision?.message ?: "Monitoring live obstacles & surfaces"
                             } else {
-                                "3-model offline detection · objects, depth & stairs"
+                                "3-model offline detection & alerts"
                             },
-                            color = IrisPalette.TextSecondary,
+                            color = IrisPalette.TextOnBrand.copy(alpha = 0.78f),
                             fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
+
+                    Box(
+                        modifier = Modifier
+                            .size(46.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color(0xFF0A241A)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Canvas(modifier = Modifier.size(16.dp)) {
+                            val path = Path().apply {
+                                moveTo(size.width * 0.22f, size.height * 0.14f)
+                                lineTo(size.width * 0.86f, size.height * 0.50f)
+                                lineTo(size.width * 0.22f, size.height * 0.86f)
+                                close()
+                            }
+                            drawPath(path = path, color = IrisPalette.Mint)
+                        }
+                    }
                 }
             }
         }
 
+        // Safe Routes Shortcut Card with right chevron
         item(key = "home_routes_card") {
             TactileGlassButton(
                 onClick = onOpenRoutes,
-                contentDescriptionText = "Search places and find low-obstacle walking paths",
+                contentDescriptionText = "Open Safe Routes to compare crossings, sidewalks, and low-obstacle walking paths",
                 modifier = Modifier.fillMaxWidth(),
-                cornerRadius = 24.dp,
-                tint = IrisPalette.GlassElevated,
-                glowAccent = IrisPalette.Indigo,
-                contentPadding = 18.dp,
+                cornerRadius = 16.dp,
+                tint = IrisPalette.GlassBase,
+                contentPadding = 16.dp,
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        GlassBadge(text = "SAFE ROUTES", color = IrisPalette.Indigo)
-                        activeDestinationName?.let {
-                            Text("Active: $it", color = IrisPalette.Mint, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            GlassBadge(text = "SAFE ROUTES", color = IrisPalette.Indigo)
+                            activeDestinationName?.let {
+                                Text("Active: $it", color = IrisPalette.Mint, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            }
                         }
+                        Text(
+                            text = "Low-Obstacle Walking Paths",
+                            color = IrisPalette.TextPrimary,
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            text = "Compare crossings, sidewalks & turns",
+                            color = IrisPalette.TextSecondary,
+                            fontSize = 13.sp,
+                        )
                     }
-                    Text(
-                        text = "Search Places & Low-Obstacle Paths",
-                        color = IrisPalette.TextPrimary,
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Text(
-                        text = "Compare pedestrian routes by road crossings, sidewalks, and obstacle risk before you walk.",
-                        color = IrisPalette.TextSecondary,
-                        fontSize = 13.sp,
-                        lineHeight = 18.sp,
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(IrisPalette.TertiaryFill),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text("›", color = IrisPalette.Indigo, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                    }
                 }
             }
         }
 
+        // Compact 2-Column Bento Status Row
         item(key = "home_quick_status") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -330,7 +575,7 @@ private fun HomeTab(
             ) {
                 LiquidGlassCard(
                     modifier = Modifier.weight(1f),
-                    cornerRadius = 20.dp,
+                    cornerRadius = 14.dp,
                     contentPadding = 14.dp,
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -343,17 +588,18 @@ private fun HomeTab(
                         )
                         Text(
                             text = if (state.experimentalDecisionAudioEnabled) "Active" else "Shadow Mode",
-                            color = if (state.experimentalDecisionAudioEnabled) IrisPalette.Mint else IrisPalette.TextPrimary,
+                            color = if (state.experimentalDecisionAudioEnabled) IrisPalette.Mint else IrisPalette.Cyan,
                             fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold,
+                            fontWeight = FontWeight.Bold,
                         )
                     }
                 }
                 TactileGlassButton(
                     onClick = onOpenSettings,
-                    contentDescriptionText = "Open audio and accessibility settings",
+                    contentDescriptionText = "Open Settings to change audio mode",
                     modifier = Modifier.weight(1f),
-                    cornerRadius = 20.dp,
+                    cornerRadius = 14.dp,
+                    tint = IrisPalette.GlassBase,
                     contentPadding = 14.dp,
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -368,7 +614,7 @@ private fun HomeTab(
                             text = shortAudioModeLabel(state.audioMode),
                             color = IrisPalette.TextPrimary,
                             fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold,
+                            fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -386,9 +632,9 @@ private fun HomeTab(
 }
 
 /**
- * Live Iris Vision & Reflex screen.
- * Uses a LazyColumn with stable item keys and fixed-height header slots so scrolling
- * to inspect camera, surface, or depth feeds NEVER jumps upward when detections fire.
+ * Redesigned Iris Vision Screen matching mockup:
+ * Solid emerald Start Iris hero, collapsible preview toggle, always-clear 3-Sector Spatial Indicator,
+ * live inset-grouped model telemetry, and scroll-stable camera/surface/depth feeds.
  */
 @Composable
 private fun IrisLiveTab(
@@ -409,20 +655,24 @@ private fun IrisLiveTab(
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 112.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         item(key = "iris_header") {
-            HeaderBar(title = "Iris Vision", subtitle = "On-Device Reflex & Fusion", isRunning = state.isRunning, accent = ambientAccent)
+            HeaderBar(
+                title = "Iris Vision",
+                subtitle = if (state.isTorchOn) "Auto-Torch Active · Low Light" else "On-Device Reflex & Fusion",
+                isRunning = state.isRunning,
+                accent = if (state.isTorchOn) IrisPalette.Amber else ambientAccent,
+            )
         }
 
         if (activeDestinationName != null) {
             item(key = "iris_active_dest") {
                 LiquidGlassCard(
                     modifier = Modifier.fillMaxWidth(),
-                    cornerRadius = 18.dp,
-                    tint = Color(0xCC0D231D),
-                    accentBorder = IrisPalette.Mint.copy(alpha = 0.6f),
+                    cornerRadius = 14.dp,
+                    accentBorder = IrisPalette.Mint,
                     contentPadding = 12.dp,
                 ) {
                     Row(
@@ -431,24 +681,13 @@ private fun IrisLiveTab(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "WALKING COMPANION",
-                                color = IrisPalette.Mint,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 0.8.sp,
-                            )
-                            Text(
-                                text = "Heading toward $activeDestinationName",
-                                color = IrisPalette.TextPrimary,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            )
+                            Text("WALKING COMPANION", color = IrisPalette.Mint, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
+                            Text("Heading toward $activeDestinationName", color = IrisPalette.TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                         }
                         TactileGlassButton(
                             onClick = onClearDestination,
                             contentDescriptionText = "Clear active destination banner",
-                            cornerRadius = 12.dp,
+                            cornerRadius = 10.dp,
                             contentPadding = 8.dp,
                         ) {
                             Text("Clear", color = IrisPalette.TextSecondary, fontSize = 12.sp)
@@ -466,27 +705,20 @@ private fun IrisLiveTab(
 
         item(key = "iris_hero_control") {
             if (!state.hasCameraPermission) {
-                TactileGlassButton(
+                TactileGradientButton(
                     onClick = onRequestPermission,
                     contentDescriptionText = "Grant camera permission to start obstacle detection",
-                    modifier = Modifier.fillMaxWidth(),
-                    cornerRadius = 26.dp,
-                    tint = Color(0xCC231B0E),
-                    glowAccent = IrisPalette.Amber,
-                    contentPadding = 20.dp,
+                    topColor = IrisPalette.Amber,
+                    bottomColor = Color(0xFFD97706),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(84.dp),
+                    cornerRadius = 16.dp,
+                    contentPadding = 16.dp,
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(
-                            text = "Grant Camera Access",
-                            color = IrisPalette.TextPrimary,
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Text(
-                            text = "Required for offline on-device obstacle detection",
-                            color = IrisPalette.TextSecondary,
-                            fontSize = 13.sp,
-                        )
+                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text("Grant Camera Access", color = IrisPalette.TextOnBrand, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                        Text("Required for offline on-device obstacle detection", color = IrisPalette.TextOnBrand.copy(alpha = 0.8f), fontSize = 13.sp)
                     }
                 }
             } else {
@@ -497,35 +729,74 @@ private fun IrisLiveTab(
             }
         }
 
-        // Fixed-height Decision Hero Card so height never shifts above the camera feeds.
-        if (state.isRunning) {
-            item(key = "iris_decision_card") {
-                DecisionHeroCard(
-                    decision = state.navigationDecision,
-                    focus = state.focus,
-                    audioEnabled = state.experimentalDecisionAudioEnabled,
-                )
-            }
-        }
-
+        // Collapsible Preview Toggle matching mockup
         item(key = "iris_hud_toggle") {
             TactileGlassButton(
                 onClick = onToggleSightedHud,
                 contentDescriptionText = if (showSightedHud) "Hide camera preview and telemetry" else "Show camera preview and telemetry",
                 stateDescriptionText = if (showSightedHud) "Visible" else "Hidden",
-                modifier = Modifier.fillMaxWidth(),
-                cornerRadius = 18.dp,
-                glowAccent = if (showSightedHud) IrisPalette.Indigo else null,
-                contentPadding = 13.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp),
+                cornerRadius = 12.dp,
+                tint = IrisPalette.GlassBase,
+                contentPadding = 14.dp,
             ) {
-                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Row(
+                    modifier = Modifier.fillMaxSize(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     Text(
                         text = if (showSightedHud) "Hide Camera Preview & Telemetry" else "Show Camera Preview & Telemetry",
-                        color = if (showSightedHud) IrisPalette.TextPrimary else IrisPalette.TextSecondary,
+                        color = IrisPalette.TextPrimary,
                         fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = if (showSightedHud) "▲" else "▼",
+                        color = IrisPalette.Cyan,
+                        fontSize = 12.sp,
                     )
                 }
+            }
+        }
+
+        // Always-visible 3-Sector Spatial Indicator Card matching mockup
+        item(key = "iris_spatial_indicator") {
+            DecisionHeroCard(
+                decision = state.navigationDecision,
+                focus = state.focus,
+                isRunning = state.isRunning,
+                autoTorchEnabled = state.autoTorchEnabled,
+                isTorchOn = state.isTorchOn,
+                audioEnabled = state.experimentalDecisionAudioEnabled,
+            )
+        }
+
+        // Live Inset-Grouped Model Telemetry Card matching mockup
+        item(key = "iris_model_telemetry") {
+            val accelLabel = when (val s = state.detectorStatus) {
+                is DetectorStatus.Ready -> "${state.latency.fps.roundToInt()} FPS · ${s.tier.name.substringBefore('_')}"
+                is DetectorStatus.ModelMissing -> "Model Missing"
+                is DetectorStatus.Error -> "Error"
+            }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(IrisPalette.GlassBase)
+                    .border(1.dp, IrisPalette.HairlineBorder, RoundedCornerShape(16.dp)),
+            ) {
+                TelemetryRow("YOLO11n Objects", accelLabel, IrisPalette.Mint)
+                HairlineDivider(Modifier.padding(horizontal = 16.dp))
+                TelemetryRow("MiDaS Depth", state.depthTier.name, IrisPalette.Cyan)
+                HairlineDivider(Modifier.padding(horizontal = 16.dp))
+                TelemetryRow(
+                    "DeepLabV3 Surface",
+                    if (state.isRunning) state.navigationDecision?.source?.name ?: "Scanning" else "Standby",
+                    IrisPalette.Indigo,
+                )
             }
         }
 
@@ -547,7 +818,6 @@ private fun IrisLiveTab(
             }
         }
 
-        // Placed BELOW the feeds so adding/updating recent objects never shifts the camera/feed scroll offset.
         if (state.recent.isNotEmpty()) {
             item(key = "iris_recent_objects") {
                 RecentObjectsStrip(state.recent)
@@ -558,9 +828,9 @@ private fun IrisLiveTab(
             item(key = "iris_error") {
                 LiquidGlassCard(
                     modifier = Modifier.fillMaxWidth(),
-                    cornerRadius = 18.dp,
+                    cornerRadius = 14.dp,
                     tint = Color(0xCC261116),
-                    accentBorder = IrisPalette.Crimson,
+                    accentBorder = IrisPalette.Coral,
                     contentPadding = 12.dp,
                 ) {
                     Text("Notice: $err", color = IrisPalette.Coral, fontSize = 13.sp)
@@ -577,24 +847,25 @@ private fun SettingsTab(
     onToggleSightedHud: () -> Unit,
     onCycleAudioMode: () -> Unit,
     onToggleDecisionAudio: () -> Unit,
+    onToggleAutoTorch: () -> Unit,
     onPlayCalibrationPing: () -> Unit,
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 112.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         item(key = "settings_header") {
             Column(
                 modifier = Modifier.semantics { heading() },
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
             ) {
                 Text(
                     text = "Settings",
                     color = IrisPalette.TextPrimary,
-                    fontSize = 30.sp,
+                    fontSize = 28.sp,
                     fontWeight = FontWeight.Bold,
-                    letterSpacing = (-0.8).sp,
+                    letterSpacing = (-0.7).sp,
                 )
                 Text(
                     text = "Audio, fusion cues, and device telemetry",
@@ -604,6 +875,7 @@ private fun SettingsTab(
             }
         }
 
+        // 2-Column Audio Bento Row
         item(key = "settings_audio_deck") {
             ControlDeck(
                 audioMode = state.audioMode,
@@ -613,97 +885,151 @@ private fun SettingsTab(
             )
         }
 
-        item(key = "settings_calibration") {
-            TactileGlassButton(
-                onClick = onPlayCalibrationPing,
-                contentDescriptionText = "Test 3D stereo spatial ping left, center, and right",
-                modifier = Modifier.fillMaxWidth(),
-                cornerRadius = 20.dp,
-                glowAccent = IrisPalette.Cyan,
-                contentPadding = 16.dp,
+        // Inset-Grouped Settings Card with iOS Switches & L · C · R Ping Row
+        item(key = "settings_grouped_toggles") {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(IrisPalette.GlassBase)
+                    .border(1.dp, IrisPalette.HairlineBorder, RoundedCornerShape(16.dp)),
             ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = "Test 3D Spatial Ping",
-                            color = IrisPalette.TextPrimary,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Text(
-                            text = "Verify left, center, and right stereo audio",
-                            color = IrisPalette.TextSecondary,
-                            fontSize = 12.sp,
-                        )
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("Auto-Torch in Dark", color = IrisPalette.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                        Text("Flashlight on in low light", color = IrisPalette.TextSecondary, fontSize = 12.sp)
                     }
-                    GlassBadge(text = "L · C · R", color = IrisPalette.Cyan)
-                }
-            }
-        }
-
-        item(key = "settings_hud") {
-            TactileGlassButton(
-                onClick = onToggleSightedHud,
-                contentDescriptionText = if (showSightedHud) "Disable camera preview HUD on Iris tab" else "Enable camera preview HUD on Iris tab",
-                stateDescriptionText = if (showSightedHud) "Enabled" else "Disabled",
-                modifier = Modifier.fillMaxWidth(),
-                cornerRadius = 20.dp,
-                glowAccent = if (showSightedHud) IrisPalette.Indigo else null,
-                contentPadding = 16.dp,
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = "Sighted Camera Preview & HUD",
-                            color = IrisPalette.TextPrimary,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Text(
-                            text = if (showSightedHud) "Shown on Iris tab" else "Hidden to save battery & screen clutter",
-                            color = IrisPalette.TextSecondary,
-                            fontSize = 12.sp,
-                        )
-                    }
-                    GlassBadge(
-                        text = if (showSightedHud) "ON" else "OFF",
-                        color = if (showSightedHud) IrisPalette.Mint else IrisPalette.TextSecondary,
+                    IosToggleSwitch(
+                        checked = state.autoTorchEnabled,
+                        onCheckedChange = onToggleAutoTorch,
+                        activeColor = IrisPalette.Mint,
+                        contentDescriptionText = "Toggle automatic flashlight in dark environments",
                     )
                 }
+
+                HairlineDivider(Modifier.padding(horizontal = 16.dp))
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("Sighted Camera Preview HUD", color = IrisPalette.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                        Text("Hidden to save battery & clutter", color = IrisPalette.TextSecondary, fontSize = 12.sp)
+                    }
+                    IosToggleSwitch(
+                        checked = showSightedHud,
+                        onCheckedChange = onToggleSightedHud,
+                        activeColor = IrisPalette.Cyan,
+                        contentDescriptionText = "Toggle sighted camera preview HUD",
+                    )
+                }
+
+                HairlineDivider(Modifier.padding(horizontal = 16.dp))
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("Test 3D Spatial Ping", color = IrisPalette.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                        Text("Verify left, center, and right stereo audio", color = IrisPalette.TextSecondary, fontSize = 12.sp)
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        TactileGlassButton(
+                            onClick = onPlayCalibrationPing,
+                            contentDescriptionText = "Test 3D stereo spatial ping left",
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(44.dp),
+                            cornerRadius = 10.dp,
+                            contentPadding = 8.dp,
+                        ) {
+                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                Text("L", color = IrisPalette.Cyan, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        TactileGlassButton(
+                            onClick = onPlayCalibrationPing,
+                            contentDescriptionText = "Test 3D stereo spatial ping center",
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(44.dp),
+                            cornerRadius = 10.dp,
+                            contentPadding = 8.dp,
+                        ) {
+                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                Text("C", color = IrisPalette.Mint, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        TactileGlassButton(
+                            onClick = onPlayCalibrationPing,
+                            contentDescriptionText = "Test 3D stereo spatial ping right",
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(44.dp),
+                            cornerRadius = 10.dp,
+                            contentPadding = 8.dp,
+                        ) {
+                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                Text("R", color = IrisPalette.Indigo, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
             }
         }
 
+        // Inset-Grouped On-Device Models & Hardware Card with tabular-nums
         item(key = "settings_hardware") {
-            LiquidGlassCard(
-                modifier = Modifier.fillMaxWidth(),
-                cornerRadius = 22.dp,
-                contentPadding = 16.dp,
+            val accelLabel = when (val s = state.detectorStatus) {
+                is DetectorStatus.Ready -> "${s.tier.name.substringBefore('_')} · ${s.inputSizePx}px YOLO11n"
+                is DetectorStatus.ModelMissing -> "Model Missing"
+                is DetectorStatus.Error -> "Error"
+            }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(IrisPalette.GlassBase)
+                    .border(1.dp, IrisPalette.HairlineBorder, RoundedCornerShape(16.dp)),
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(IrisPalette.TertiaryFill)
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                ) {
                     Text(
                         text = "ON-DEVICE MODELS & HARDWARE",
-                        color = IrisPalette.TextTertiary,
+                        color = IrisPalette.TextSecondary,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
                         letterSpacing = 0.8.sp,
                     )
-                    val accelLabel = when (val s = state.detectorStatus) {
-                        is DetectorStatus.Ready -> "${s.tier} · ${s.inputSizePx}px YOLO11n"
-                        is DetectorStatus.ModelMissing -> "Model Missing (CPU baseline ready)"
-                        is DetectorStatus.Error -> "Error: ${s.message}"
-                    }
-                    Text("Detector: $accelLabel", color = IrisPalette.TextPrimary, fontSize = 13.sp)
-                    Text("Depth Tier: ${state.depthTier}", color = IrisPalette.TextSecondary, fontSize = 13.sp)
-                    Text("Motion: ${state.motionState} · Thermal: ${state.thermalLevel}", color = IrisPalette.TextSecondary, fontSize = 12.sp)
                 }
+                HairlineDivider()
+                TelemetryRow("Detector", accelLabel, IrisPalette.TextPrimary)
+                HairlineDivider(Modifier.padding(horizontal = 16.dp))
+                TelemetryRow("Depth Tier", state.depthTier.name, IrisPalette.Cyan)
+                HairlineDivider(Modifier.padding(horizontal = 16.dp))
+                TelemetryRow("Motion", state.motionState.name, IrisPalette.Indigo)
+                HairlineDivider(Modifier.padding(horizontal = 16.dp))
+                TelemetryRow("Thermal", state.thermalLevel.name, IrisPalette.Mint)
             }
         }
 
@@ -713,10 +1039,46 @@ private fun SettingsTab(
     }
 }
 
+@Composable
+private fun TelemetryRow(label: String, value: String, valueColor: Color) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 13.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, color = IrisPalette.TextSecondary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+        Text(
+            text = value,
+            color = valueColor,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Bold,
+            fontFamily = FontFamily.Monospace,
+        )
+    }
+}
+
 private fun shortAudioModeLabel(mode: AudioAlertMode): String = when (mode) {
     AudioAlertMode.EARCONS_HAPTICS_SPEECH -> "Earcons + Speech"
     AudioAlertMode.EARCONS_AND_HAPTICS -> "Earcons + Haptics"
     AudioAlertMode.HAPTICS_ONLY -> "Haptics Only"
+}
+
+@Composable
+private fun BrandHeaderBar(isRunning: Boolean, accent: Color) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IrisLogoLockup(
+            iconSize = 42.dp,
+            titleSize = 26.sp,
+            subtitle = "Offline O&M Companion",
+        )
+        StatusCapsule(isRunning = isRunning, accent = accent)
+    }
 }
 
 @Composable
@@ -730,41 +1092,45 @@ private fun HeaderBar(title: String, subtitle: String, isRunning: Boolean, accen
             Text(
                 text = title,
                 color = IrisPalette.TextPrimary,
-                fontSize = 30.sp,
+                fontSize = 28.sp,
                 fontWeight = FontWeight.Bold,
-                letterSpacing = (-0.8).sp,
+                letterSpacing = (-0.7).sp,
             )
             Text(
                 text = subtitle,
                 color = IrisPalette.TextSecondary,
                 fontSize = 13.sp,
-                letterSpacing = 0.2.sp,
             )
         }
+        StatusCapsule(isRunning = isRunning, accent = accent)
+    }
+}
 
-        LiquidGlassCard(
-            cornerRadius = 999.dp,
-            tint = IrisPalette.GlassElevated,
-            accentBorder = if (isRunning) accent else null,
-            contentPadding = 10.dp,
+@Composable
+private fun StatusCapsule(isRunning: Boolean, accent: Color) {
+    LiquidGlassCard(
+        cornerRadius = 999.dp,
+        tint = IrisPalette.GlassBase,
+        accentBorder = if (isRunning) accent else null,
+        contentPadding = 8.dp,
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
+            modifier = Modifier.padding(horizontal = 6.dp),
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.padding(horizontal = 4.dp),
-            ) {
-                PulsingStatusDot(
-                    color = if (isRunning) accent else IrisPalette.TextTertiary,
-                    isPulsing = isRunning,
-                )
-                Text(
-                    text = if (isRunning) "LIVE" else "STANDBY",
-                    color = if (isRunning) IrisPalette.TextPrimary else IrisPalette.TextSecondary,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    letterSpacing = 0.9.sp,
-                )
-            }
+            PulsingStatusDot(
+                color = if (isRunning) accent else IrisPalette.TextTertiary,
+                isPulsing = isRunning,
+                size = 7.dp,
+            )
+            Text(
+                text = if (isRunning) "LIVE" else "STANDBY",
+                color = if (isRunning) IrisPalette.TextPrimary else IrisPalette.TextSecondary,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 0.8.sp,
+            )
         }
     }
 }
@@ -778,9 +1144,9 @@ private fun SafetyCompanionPill() {
                 contentDescription =
                     "Safety notice: Orientation and Mobility companion only. Always use alongside your white cane or guide dog."
             },
-        cornerRadius = 18.dp,
-        tint = Color(0x991C1810),
-        accentBorder = IrisPalette.Amber.copy(alpha = 0.55f),
+        cornerRadius = 14.dp,
+        tint = Color(0xB31E180C),
+        accentBorder = IrisPalette.Amber.copy(alpha = 0.65f),
         contentPadding = 12.dp,
     ) {
         Row(
@@ -789,15 +1155,15 @@ private fun SafetyCompanionPill() {
         ) {
             Box(
                 modifier = Modifier
-                    .size(7.dp)
+                    .size(8.dp)
                     .clip(CircleShape)
                     .background(IrisPalette.Amber),
             )
             Text(
                 text = "O&M companion — always use with your white cane or guide dog.",
-                color = IrisPalette.TextPrimary.copy(alpha = 0.92f),
+                color = IrisPalette.TextPrimary,
                 fontSize = 13.sp,
-                fontWeight = FontWeight.Medium,
+                fontWeight = FontWeight.SemiBold,
                 lineHeight = 18.sp,
             )
         }
@@ -810,7 +1176,7 @@ private fun ModelMissingNotice(expectedAssetPath: String) {
         modifier = Modifier
             .fillMaxWidth()
             .semantics { liveRegion = LiveRegionMode.Polite },
-        cornerRadius = 18.dp,
+        cornerRadius = 14.dp,
         tint = Color(0xB31E180F),
         accentBorder = IrisPalette.Amber,
         contentPadding = 12.dp,
@@ -830,90 +1196,80 @@ private fun HeroReflexControl(
     onClick: () -> Unit,
 ) {
     val activeText = if (isRunning) "Pause Iris" else "Start Iris"
-    val subText = if (isRunning) "Camera & offline reflex active · tap to pause" else "Tap to begin offline walking guidance"
-    val accent by animateColorAsState(
-        targetValue = if (isRunning) IrisPalette.Coral else IrisPalette.Mint,
-        animationSpec = tween(320, easing = FastOutSlowInEasing),
-        label = "heroAccent",
-    )
-    val tint by animateColorAsState(
-        targetValue = if (isRunning) Color(0xCC241118) else Color(0xCC0D231D),
-        animationSpec = tween(320, easing = FastOutSlowInEasing),
-        label = "heroTint",
-    )
+    val subText = if (isRunning) "Offline reflex active · tap to pause" else "Tap to begin offline walking guidance"
 
-    TactileGlassButton(
+    TactileGradientButton(
         onClick = onClick,
         contentDescriptionText = if (isRunning) "Pause Reflex Detection" else "Start Reflex Detection",
         stateDescriptionText = if (isRunning) "Running" else "Paused",
+        topColor = if (isRunning) IrisPalette.CoralTop else IrisPalette.MintTop,
+        bottomColor = if (isRunning) IrisPalette.CoralBottom else IrisPalette.MintBottom,
         modifier = Modifier
             .fillMaxWidth()
-            .height(88.dp),
-        cornerRadius = 26.dp,
-        tint = tint,
-        glowAccent = accent,
-        contentPadding = 16.dp,
+            .height(92.dp),
+        cornerRadius = 16.dp,
+        contentPadding = 18.dp,
     ) {
         Row(
             modifier = Modifier.fillMaxSize(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
         ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                Text(
+                    text = activeText,
+                    color = IrisPalette.TextOnBrand,
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = (-0.4).sp,
+                )
+                Text(
+                    text = subText,
+                    color = IrisPalette.TextOnBrand.copy(alpha = 0.78f),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
             Box(
                 modifier = Modifier
-                    .size(50.dp)
-                    .clip(CircleShape)
-                    .background(accent.copy(alpha = 0.22f))
-                    .border(1.dp, accent.copy(alpha = 0.65f), CircleShape),
+                    .size(46.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color(0x33051A12)),
                 contentAlignment = Alignment.Center,
             ) {
-                Canvas(modifier = Modifier.size(18.dp)) {
+                Canvas(modifier = Modifier.size(16.dp)) {
                     if (isRunning) {
                         val barW = size.width * 0.28f
                         val barH = size.height * 0.78f
                         val top = (size.height - barH) / 2f
                         drawRoundRect(
-                            color = accent,
+                            color = IrisPalette.TextOnBrand,
                             topLeft = Offset(size.width * 0.16f, top),
                             size = Size(barW, barH),
-                            cornerRadius = CornerRadius(4f, 4f),
+                            cornerRadius = CornerRadius(3f, 3f),
                         )
                         drawRoundRect(
-                            color = accent,
+                            color = IrisPalette.TextOnBrand,
                             topLeft = Offset(size.width * 0.56f, top),
                             size = Size(barW, barH),
-                            cornerRadius = CornerRadius(4f, 4f),
+                            cornerRadius = CornerRadius(3f, 3f),
                         )
                     } else {
                         val path = Path().apply {
-                            moveTo(size.width * 0.24f, size.height * 0.14f)
+                            moveTo(size.width * 0.22f, size.height * 0.14f)
                             lineTo(size.width * 0.86f, size.height * 0.50f)
-                            lineTo(size.width * 0.24f, size.height * 0.86f)
+                            lineTo(size.width * 0.22f, size.height * 0.86f)
                             close()
                         }
-                        drawPath(path = path, color = accent)
+                        drawPath(path = path, color = IrisPalette.TextOnBrand)
                     }
                 }
-            }
-
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                Text(
-                    text = activeText,
-                    color = IrisPalette.TextPrimary,
-                    fontSize = 21.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = (-0.4).sp,
-                )
-                Text(
-                    text = subText,
-                    color = IrisPalette.TextSecondary,
-                    fontSize = 13.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
             }
         }
     }
@@ -923,92 +1279,103 @@ private fun HeroReflexControl(
 private fun DecisionHeroCard(
     decision: NavigationDecision?,
     focus: TrackedHazard?,
+    isRunning: Boolean,
+    autoTorchEnabled: Boolean,
+    isTorchOn: Boolean,
     audioEnabled: Boolean,
 ) {
-    val headline = decision?.message ?: "Evaluating scene…"
-    val reason = decision?.reason ?: "Waiting for camera frame"
-    val sourceTag = when (decision?.source) {
-        DecisionSource.OBJECT_TRACKER -> "OBJECT"
-        DecisionSource.STRUCTURAL_HAZARD -> "STAIRS"
-        DecisionSource.UNKNOWN_OBSTACLE -> "OBSTACLE"
-        DecisionSource.LANDMARK -> "LANDMARK"
-        else -> "CLEAR"
-    }
-    val targetAccent = when (decision?.source) {
-        DecisionSource.OBJECT_TRACKER -> if (decision.severity == HazardSeverity.CRITICAL) IrisPalette.Crimson else IrisPalette.Coral
+    val activeSector = if (isRunning && decision != null && decision.source != DecisionSource.NONE) decision.sector else null
+    val accent = when (decision?.source) {
+        DecisionSource.OBJECT_TRACKER -> if (decision.severity == HazardSeverity.CRITICAL) IrisPalette.Coral else IrisPalette.Amber
         DecisionSource.STRUCTURAL_HAZARD -> IrisPalette.Amber
         DecisionSource.UNKNOWN_OBSTACLE -> IrisPalette.Amber
         DecisionSource.LANDMARK -> IrisPalette.Cyan
         else -> IrisPalette.Mint
     }
-    val accent by animateColorAsState(
-        targetValue = targetAccent,
-        animationSpec = tween(220),
-        label = "decisionAccent",
-    )
-    val activeSector = if (decision != null && decision.source != DecisionSource.NONE) decision.sector else null
-    val focusSummary = if (focus != null) {
-        val dist = (focus.distanceMeters * 10f).roundToInt() / 10f
-        "Primary track: ${focus.label} · ${dist}m · ${focus.severity.name.lowercase()}"
-    } else {
-        "Primary track: none"
-    }
+    val headline = if (!isRunning) "Standby" else decision?.message ?: "No active hazard"
 
     LiquidGlassCard(
         modifier = Modifier
             .fillMaxWidth()
             .semantics {
                 val modeDesc = if (audioEnabled) "Experimental audio active" else "Shadow mode silent"
-                contentDescription = "Decision layer, $modeDesc. $headline. $reason"
+                contentDescription = "3-Sector Spatial Indicator, $modeDesc. $headline"
             },
-        cornerRadius = 26.dp,
-        tint = IrisPalette.GlassElevated,
-        accentBorder = accent.copy(alpha = 0.70f),
-        contentPadding = 18.dp,
+        cornerRadius = 16.dp,
+        contentPadding = 16.dp,
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                GlassBadge(text = sourceTag, color = accent)
-                GlassBadge(
-                    text = if (audioEnabled) "AUDIO ON" else "SHADOW MODE",
-                    color = if (audioEnabled) IrisPalette.Mint else IrisPalette.TextSecondary,
+                Text(
+                    text = "3-SECTOR SPATIAL INDICATOR",
+                    color = IrisPalette.TextSecondary,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.8.sp,
+                )
+                Text(
+                    text = when {
+                        isTorchOn -> "Torch Active"
+                        autoTorchEnabled -> "Auto-Torch ON"
+                        else -> "Auto-Torch OFF"
+                    },
+                    color = if (isTorchOn) IrisPalette.Amber else IrisPalette.Mint,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
                 )
             }
-
-            Text(
-                text = headline,
-                color = IrisPalette.TextPrimary,
-                fontSize = 23.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = (-0.5).sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                SectorSegment("Left", activeSector == HorizontalSector.LEFT, accent, Modifier.weight(1f))
-                SectorSegment("Ahead", activeSector == HorizontalSector.CENTER, accent, Modifier.weight(1f))
-                SectorSegment("Right", activeSector == HorizontalSector.RIGHT, accent, Modifier.weight(1f))
+                SectorBentoTile(
+                    label = "LEFT",
+                    value = if (activeSector == HorizontalSector.LEFT) decision?.distanceMeters?.let { "${"%.1f".format(it)}m" } ?: "Near" else "—",
+                    status = if (activeSector == HorizontalSector.LEFT) decision?.source?.name?.lowercase() ?: "Active" else if (isRunning) "Clear" else "Idle",
+                    active = activeSector == HorizontalSector.LEFT,
+                    accent = if (activeSector == HorizontalSector.LEFT) accent else IrisPalette.Mint,
+                    modifier = Modifier.weight(1f),
+                )
+                SectorBentoTile(
+                    label = "CENTER",
+                    value = if (activeSector == HorizontalSector.CENTER) decision?.distanceMeters?.let { "${"%.1f".format(it)}m" } ?: "Near" else "—",
+                    status = if (activeSector == HorizontalSector.CENTER) decision?.source?.name?.lowercase() ?: "Active" else if (isRunning) "Clear" else "Idle",
+                    active = activeSector == HorizontalSector.CENTER,
+                    accent = if (activeSector == HorizontalSector.CENTER) accent else IrisPalette.Cyan,
+                    modifier = Modifier.weight(1f),
+                )
+                SectorBentoTile(
+                    label = "RIGHT",
+                    value = if (activeSector == HorizontalSector.RIGHT) decision?.distanceMeters?.let { "${"%.1f".format(it)}m" } ?: "Near" else "—",
+                    status = if (activeSector == HorizontalSector.RIGHT) decision?.source?.name?.lowercase() ?: "Active" else if (isRunning) "Clear" else "Idle",
+                    active = activeSector == HorizontalSector.RIGHT,
+                    accent = if (activeSector == HorizontalSector.RIGHT) accent else IrisPalette.Mint,
+                    modifier = Modifier.weight(1f),
+                )
             }
 
-            // Fixed 2-line footer so card height stays completely stable on every frame.
+            // Fixed 2-line footer so card height stays 100% stable while scrolling.
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    text = reason,
-                    color = IrisPalette.TextSecondary,
-                    fontSize = 13.sp,
+                    text = headline,
+                    color = IrisPalette.TextPrimary,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                val sub = if (!isRunning) {
+                    "Tap Start Iris above to begin offline obstacle detection"
+                } else {
+                    decision?.reason ?: focus?.let { "${it.label} · ${(it.distanceMeters * 10f).roundToInt() / 10f}m" } ?: "Monitoring scene"
+                }
                 Text(
-                    text = focusSummary,
+                    text = sub,
                     color = IrisPalette.TextTertiary,
                     fontSize = 12.sp,
                     maxLines = 1,
@@ -1020,36 +1387,37 @@ private fun DecisionHeroCard(
 }
 
 @Composable
-private fun SectorSegment(
+private fun SectorBentoTile(
     label: String,
+    value: String,
+    status: String,
     active: Boolean,
     accent: Color,
     modifier: Modifier = Modifier,
 ) {
     val bg by animateColorAsState(
-        targetValue = if (active) accent.copy(alpha = 0.26f) else Color.White.copy(alpha = 0.05f),
+        targetValue = if (active) accent.copy(alpha = 0.22f) else IrisPalette.TertiaryFill,
         animationSpec = tween(180),
         label = "sectorBg",
     )
     val borderColor by animateColorAsState(
-        targetValue = if (active) accent.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.12f),
+        targetValue = if (active) accent else IrisPalette.HairlineBorder,
         animationSpec = tween(180),
         label = "sectorBorder",
     )
-    Box(
+    Column(
         modifier = modifier
-            .height(34.dp)
+            .height(84.dp)
             .clip(RoundedCornerShape(12.dp))
             .background(bg)
-            .border(1.dp, borderColor, RoundedCornerShape(12.dp)),
-        contentAlignment = Alignment.Center,
+            .border(1.dp, borderColor, RoundedCornerShape(12.dp))
+            .padding(8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.SpaceBetween,
     ) {
-        Text(
-            text = label,
-            color = if (active) IrisPalette.TextPrimary else IrisPalette.TextTertiary,
-            fontSize = 12.sp,
-            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-        )
+        Text(label, color = IrisPalette.TextTertiary, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.6.sp)
+        Text(value, color = IrisPalette.TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, fontFamily = FontFamily.Monospace)
+        Text(status, color = accent, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -1069,51 +1437,32 @@ private fun ControlDeck(
             contentDescriptionText = "Cycle audio alert mode. Current: ${audioMode.label}",
             modifier = Modifier
                 .weight(1f)
-                .height(92.dp),
-            cornerRadius = 22.dp,
+                .height(90.dp),
+            cornerRadius = 14.dp,
+            tint = IrisPalette.GlassBase,
             contentPadding = 14.dp,
         ) {
             Column(
                 modifier = Modifier.fillMaxSize(),
                 verticalArrangement = Arrangement.SpaceBetween,
             ) {
-                Text(
-                    text = "AUDIO OUTPUT",
-                    color = IrisPalette.TextTertiary,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    letterSpacing = 0.8.sp,
-                )
+                Text("AUDIO OUTPUT", color = IrisPalette.TextTertiary, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = shortAudioModeLabel(audioMode),
-                        color = IrisPalette.TextPrimary,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = "Tap to cycle",
-                        color = IrisPalette.Cyan,
-                        fontSize = 12.sp,
-                    )
+                    Text(shortAudioModeLabel(audioMode), color = IrisPalette.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("Tap to cycle", color = IrisPalette.Cyan, fontSize = 12.sp)
                 }
             }
         }
 
         TactileGlassButton(
             onClick = onToggleDecisionAudio,
-            contentDescriptionText = if (fusedAudioEnabled) {
-                "Disable fused scene guidance audio"
-            } else {
-                "Enable experimental fused scene guidance audio"
-            },
+            contentDescriptionText = if (fusedAudioEnabled) "Disable fused scene guidance audio" else "Enable experimental fused scene guidance audio",
             stateDescriptionText = if (fusedAudioEnabled) "Active" else "Shadow mode, silent",
             modifier = Modifier
                 .weight(1f)
-                .height(92.dp),
-            cornerRadius = 22.dp,
+                .height(90.dp),
+            cornerRadius = 14.dp,
+            tint = IrisPalette.GlassBase,
             glowAccent = if (fusedAudioEnabled) IrisPalette.Mint else null,
             contentPadding = 14.dp,
         ) {
@@ -1121,35 +1470,12 @@ private fun ControlDeck(
                 modifier = Modifier.fillMaxSize(),
                 verticalArrangement = Arrangement.SpaceBetween,
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = "FUSED AUDIO",
-                        color = IrisPalette.TextTertiary,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        letterSpacing = 0.8.sp,
-                    )
-                    Box(
-                        modifier = Modifier
-                            .size(8.dp)
-                            .clip(CircleShape)
-                            .background(if (fusedAudioEnabled) IrisPalette.Mint else IrisPalette.TextTertiary),
-                    )
-                }
+                Text("FUSED AUDIO", color = IrisPalette.TextTertiary, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = if (fusedAudioEnabled) "Active" else "Shadow Mode",
-                        color = IrisPalette.TextPrimary,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    )
+                    Text(if (fusedAudioEnabled) "Active" else "Shadow Mode", color = IrisPalette.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                     Text(
                         text = if (fusedAudioEnabled) "Experimental cues on" else "Silent diagnostic",
-                        color = if (fusedAudioEnabled) IrisPalette.Mint else IrisPalette.TextSecondary,
+                        color = if (fusedAudioEnabled) IrisPalette.Mint else IrisPalette.Indigo,
                         fontSize = 12.sp,
                     )
                 }
@@ -1165,9 +1491,8 @@ private fun RecentObjectsStrip(recent: List<TrackedHazard>) {
             text = "RECENT OBJECTS",
             color = IrisPalette.TextTertiary,
             fontSize = 11.sp,
-            fontWeight = FontWeight.SemiBold,
+            fontWeight = FontWeight.Bold,
             letterSpacing = 0.8.sp,
-            modifier = Modifier.padding(start = 4.dp),
         )
         Row(
             modifier = Modifier
@@ -1178,7 +1503,7 @@ private fun RecentObjectsStrip(recent: List<TrackedHazard>) {
             recent.forEach { item ->
                 LiquidGlassCard(
                     cornerRadius = 999.dp,
-                    tint = IrisPalette.GlassBase,
+                    tint = IrisPalette.TertiaryFill,
                     contentPadding = 8.dp,
                 ) {
                     Text(
@@ -1200,13 +1525,13 @@ internal fun GlassBadge(text: String, color: Color) {
         modifier = Modifier
             .clip(RoundedCornerShape(999.dp))
             .background(color.copy(alpha = 0.16f))
-            .border(0.8.dp, color.copy(alpha = 0.45f), RoundedCornerShape(999.dp))
+            .border(0.8.dp, color.copy(alpha = 0.48f), RoundedCornerShape(999.dp))
             .padding(horizontal = 10.dp, vertical = 4.dp),
     ) {
         Text(
             text = text,
             color = color,
-            fontSize = 11.sp,
+            fontSize = 10.sp,
             fontWeight = FontWeight.Bold,
             letterSpacing = 0.7.sp,
         )
@@ -1220,52 +1545,27 @@ private fun SightedDebugHud(
 ) {
     LiquidGlassCard(
         modifier = Modifier.fillMaxWidth(),
-        cornerRadius = 24.dp,
-        tint = IrisPalette.GlassBase,
+        cornerRadius = 16.dp,
         accentBorder = IrisPalette.Indigo.copy(alpha = 0.5f),
         contentPadding = 16.dp,
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            val accelLabel = when (val s = state.detectorStatus) {
-                is DetectorStatus.Ready -> "${s.tier} · ${s.inputSizePx}px"
-                is DetectorStatus.ModelMissing -> "Model Missing (CPU ready)"
-                is DetectorStatus.Error -> "Error: ${s.message}"
-            }
-            Text(
-                text = "CAMERA & TELEMETRY",
-                color = IrisPalette.TextTertiary,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.SemiBold,
-                letterSpacing = 0.8.sp,
-            )
-            Text(accelLabel, color = IrisPalette.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 MetricChip("p50", "${state.latency.p50Ms.roundToInt()}ms", Modifier.weight(1f))
                 MetricChip("p95", "${state.latency.p95Ms.roundToInt()}ms", Modifier.weight(1f))
-                MetricChip(
-                    "FPS",
-                    "${state.latency.fps.roundToInt()}/${state.pipelineConfig.targetFps}",
-                    Modifier.weight(1f),
-                )
+                MetricChip("FPS", "${state.latency.fps.roundToInt()}/${state.pipelineConfig.targetFps}", Modifier.weight(1f))
             }
-
-            Text(
-                text = "Motion: ${state.motionState}  ·  Thermal: ${state.thermalLevel}",
-                color = IrisPalette.TextSecondary,
-                fontSize = 12.sp,
-            )
 
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(200.dp)
-                    .clip(RoundedCornerShape(16.dp))
+                    .clip(RoundedCornerShape(12.dp))
                     .background(Color.Black)
-                    .border(0.8.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(16.dp)),
+                    .border(1.dp, IrisPalette.HairlineBorder, RoundedCornerShape(12.dp)),
                 contentAlignment = Alignment.Center,
             ) {
                 AndroidView(
@@ -1283,7 +1583,6 @@ private fun SightedDebugHud(
                 )
             }
 
-            // Fixed-height obstacle list container so detections never cause scroll jumps.
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1299,6 +1598,7 @@ private fun SightedDebugHud(
                             text = "[${h.severity}] ${h.label} · ${dist}m · pan ${"%.2f".format(h.bearing)}",
                             color = IrisPalette.TextPrimary,
                             fontSize = 12.sp,
+                            fontFamily = FontFamily.Monospace,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -1313,14 +1613,14 @@ private fun SightedDebugHud(
 internal fun MetricChip(label: String, value: String, modifier: Modifier = Modifier) {
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
-            .background(Color.White.copy(alpha = 0.06f))
-            .border(0.75.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(10.dp))
+            .background(IrisPalette.TertiaryFill)
+            .border(1.dp, IrisPalette.HairlineBorder, RoundedCornerShape(10.dp))
             .padding(horizontal = 10.dp, vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text(label, color = IrisPalette.TextTertiary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
-        Text(value, color = IrisPalette.TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+        Text(value, color = IrisPalette.TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
     }
 }
 
@@ -1338,7 +1638,7 @@ private fun DepthMonitor(views: StateFlow<DepthView?>) {
     }
     LiquidGlassCard(
         modifier = Modifier.fillMaxWidth(),
-        cornerRadius = 24.dp,
+        cornerRadius = 16.dp,
         contentPadding = 16.dp,
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1347,16 +1647,12 @@ private fun DepthMonitor(views: StateFlow<DepthView?>) {
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = "Relative Depth",
-                    color = IrisPalette.TextPrimary,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
+                Text("Relative Depth", color = IrisPalette.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                 Text(
                     text = if (!stale && (view?.runtimeMs ?: 0L) > 0L) "${view?.runtimeMs} ms" else "",
                     color = IrisPalette.TextTertiary,
                     fontSize = 12.sp,
+                    fontFamily = FontFamily.Monospace,
                 )
             }
             Text(
@@ -1366,17 +1662,16 @@ private fun DepthMonitor(views: StateFlow<DepthView?>) {
                     else -> view?.message.orEmpty()
                 },
                 color = IrisPalette.Amber,
-                fontSize = 14.sp,
+                fontSize = 13.sp,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            // Fixed-height frame prevents scroll jumping when depth toggles between valid and uncertain.
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(190.dp)
-                    .clip(RoundedCornerShape(16.dp))
+                    .clip(RoundedCornerShape(12.dp))
                     .background(Color.Black),
                 contentAlignment = Alignment.Center,
             ) {
@@ -1396,11 +1691,7 @@ private fun DepthMonitor(views: StateFlow<DepthView?>) {
                     )
                 }
             }
-            Text(
-                text = "Orange is nearer · blue is farther. Cannot confirm a clear path.",
-                color = IrisPalette.TextTertiary,
-                fontSize = 12.sp,
-            )
+            Text("Orange is nearer · blue is farther. Cannot confirm a clear path.", color = IrisPalette.TextTertiary, fontSize = 12.sp)
         }
     }
 }
@@ -1420,7 +1711,7 @@ private fun SurfaceMonitor(views: StateFlow<SurfaceView?>) {
     }
     LiquidGlassCard(
         modifier = Modifier.fillMaxWidth(),
-        cornerRadius = 24.dp,
+        cornerRadius = 16.dp,
         contentPadding = 16.dp,
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1429,27 +1720,18 @@ private fun SurfaceMonitor(views: StateFlow<SurfaceView?>) {
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = "Scene Features",
-                    color = IrisPalette.TextPrimary,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
+                Text("Scene Features", color = IrisPalette.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                 Text(
                     text = if (!stale && (view?.runtimeMs ?: 0L) > 0L) "${view?.runtimeMs} ms" else "",
                     color = IrisPalette.TextTertiary,
                     fontSize = 12.sp,
+                    fontFamily = FontFamily.Monospace,
                 )
             }
-            // Fixed height prevents scroll jumps when features appear/disappear.
             Box(Modifier.fillMaxWidth().height(172.dp)) {
                 SurfaceResult(view, stale)
             }
-            Text(
-                text = "May miss steps. Door opening and stair direction unknown.",
-                color = IrisPalette.TextTertiary,
-                fontSize = 12.sp,
-            )
+            Text("May miss steps. Door opening and stair direction unknown.", color = IrisPalette.TextTertiary, fontSize = 12.sp)
         }
     }
 }
@@ -1474,7 +1756,7 @@ private fun SurfaceResult(view: SurfaceView?, stale: Boolean) {
                             modifier = Modifier
                                 .weight(1f)
                                 .height(136.dp)
-                                .clip(RoundedCornerShape(14.dp))
+                                .clip(RoundedCornerShape(12.dp))
                                 .background(Color.Black),
                         )
                         Column(

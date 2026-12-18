@@ -32,6 +32,7 @@ import org.eyephone.core.tracker.DepthEstimate
 import org.eyephone.core.tracker.DepthSource
 import org.eyephone.core.tracker.HazardSeverity
 import org.eyephone.core.tracker.HazardTracker
+import org.eyephone.core.tracker.LowLightTorchController
 import org.eyephone.core.tracker.NavigationDecision
 import org.eyephone.core.tracker.NavigationDecisionEngine
 import org.eyephone.core.tracker.TrackedHazard
@@ -66,6 +67,8 @@ data class ReflexUiState(
     val recent: List<TrackedHazard> = emptyList(),
     val navigationDecision: NavigationDecision? = null,
     val experimentalDecisionAudioEnabled: Boolean = false,
+    val autoTorchEnabled: Boolean = true,
+    val isTorchOn: Boolean = false,
     val lastError: String? = null,
 )
 
@@ -84,6 +87,7 @@ class ReflexCoordinator(context: Context) {
     private val framePool = RgbFramePool(detector.modelInputSizePx)
     private val tracker = HazardTracker()
     private val decisionEngine = NavigationDecisionEngine()
+    private val torchController = LowLightTorchController()
     private val sceneDepth = SceneDepth(appContext, detector.modelInputSizePx)
     private val surfaces = SurfaceDetector(appContext, detector.modelInputSizePx)
     val surfaceViews = surfaces.views
@@ -146,6 +150,19 @@ class ReflexCoordinator(context: Context) {
         return next
     }
 
+    fun toggleAutoTorch(): Boolean {
+        val next = !_state.value.autoTorchEnabled
+        if (!next) {
+            torchController.reset()
+            cameraPipeline.setTorchEnabled(false)
+        }
+        _state.value = _state.value.copy(
+            autoTorchEnabled = next,
+            isTorchOn = if (next) _state.value.isTorchOn else false,
+        )
+        return next
+    }
+
     fun playCalibrationPing() {
         earconEngine.playSpatialCalibrationPing()
     }
@@ -154,6 +171,7 @@ class ReflexCoordinator(context: Context) {
         if (!_state.value.hasCameraPermission || _state.value.isRunning) return
         tracker.reset()
         decisionEngine.reset()
+        torchController.reset()
         latencyStats.reset()
         sceneDepth.start()
         surfaces.start()
@@ -182,11 +200,13 @@ class ReflexCoordinator(context: Context) {
         imuMonitor.stop()
         tracker.reset()
         decisionEngine.reset()
+        torchController.reset()
         _state.value = _state.value.copy(
             isRunning = false,
             hazards = emptyList(),
             focus = null,
             navigationDecision = null,
+            isTorchOn = false,
         )
     }
 
@@ -234,6 +254,17 @@ class ReflexCoordinator(context: Context) {
             dstSize = inputSize,
         )
 
+        // Zero-alloc sampled luma check for automatic low-light torch while moving.
+        val avgLuma = sampleAverageLuma(rgbBuffer, inputSize)
+        val wantsTorch = torchController.evaluate(
+            avgLuma = avgLuma,
+            nowMs = timestampMs,
+            isMoving = motion != MotionState.STATIONARY,
+            autoEnabled = _state.value.autoTorchEnabled,
+            ambientLux = imuMonitor.ambientLux,
+        )
+        cameraPipeline.setTorchEnabled(wantsTorch)
+
         sceneDepth.offer(rgbBuffer, config.enableMlDepth, motion == MotionState.STATIONARY, timestampMs)
         surfaces.offer(rgbBuffer, config.enableMlDepth, currentThermal >= ThermalLevel.LIGHT, timestampMs)
         val detections = detector.detect(rgbBuffer)
@@ -264,7 +295,11 @@ class ReflexCoordinator(context: Context) {
             }
             hapticEngine.pulse(cue.severity)
             if (cue.shouldSpeak && mode == AudioAlertMode.EARCONS_HAPTICS_SPEECH && config.speechEnabled) {
-                voiceEngine.speakCritical(cue.label, cue.distanceMeters, cue.bearing)
+                if (cue.label.equals("person", ignoreCase = true) && decision.source == DecisionSource.OBJECT_TRACKER) {
+                    voiceEngine.speakGuidance(decision.message)
+                } else {
+                    voiceEngine.speakCritical(cue.label, cue.distanceMeters, cue.bearing)
+                }
             }
         } else if (_state.value.experimentalDecisionAudioEnabled && decision.shouldEmitAudio &&
             (decision.source == DecisionSource.STRUCTURAL_HAZARD || decision.source == DecisionSource.UNKNOWN_OBSTACLE)
@@ -289,8 +324,29 @@ class ReflexCoordinator(context: Context) {
             focus = update.focus,
             recent = rememberFocus(update.focus, _state.value.recent),
             navigationDecision = decision,
+            isTorchOn = wantsTorch,
             lastError = null,
         )
+    }
+
+    /** Samples packed RGB luma on a 16-pixel stride (< 0.05 ms, zero heap allocations). */
+    private fun sampleAverageLuma(rgb: java.nio.ByteBuffer, size: Int): Float {
+        val totalPixels = size * size
+        if (totalPixels <= 0) return 128f
+        val stride = 16
+        var sum = 0L
+        var count = 0
+        var px = 0
+        while (px < totalPixels) {
+            val offset = px * 3
+            val r = rgb.get(offset).toInt() and 0xFF
+            val g = rgb.get(offset + 1).toInt() and 0xFF
+            val b = rgb.get(offset + 2).toInt() and 0xFF
+            sum += (r + 2 * g + b) shr 2
+            count++
+            px += stride
+        }
+        return if (count > 0) sum.toFloat() / count else 128f
     }
 
     private fun mapThermalStatus(status: Int): ThermalLevel {

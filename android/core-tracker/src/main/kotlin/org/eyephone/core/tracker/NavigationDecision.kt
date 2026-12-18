@@ -136,12 +136,19 @@ class NavigationDecisionEngine(
             if (isTurningRapidly) clearAuxStreaks()
             val sector = HorizontalSector.fromBearing(cue.bearing)
             val roundedM = (cue.distanceMeters * 10f).roundToInt() / 10f
+            val matchedHazard = trackerUpdate.hazards.firstOrNull { it.trackId == cue.trackId }
+            val message = if (cue.label.equals("person", ignoreCase = true) && matchedHazard != null) {
+                val posture = PersonPostureEstimator.estimate(matchedHazard.box, matchedHazard.closingSpeedMps)
+                PersonPostureEstimator.formatMessage(posture, sector)
+            } else {
+                "${capitalize(cue.label)} ${sector.spokenLabel}"
+            }
             return NavigationDecision(
                 source = DecisionSource.OBJECT_TRACKER,
                 severity = cue.severity,
                 sector = sector,
                 bearing = cue.bearing,
-                message = "${capitalize(cue.label)} ${sector.spokenLabel}",
+                message = message,
                 reason = "YOLO ${cue.severity.name.lowercase()} (${roundedM}m)",
                 shouldEmitAudio = true,
                 shouldSpeak = cue.shouldSpeak,

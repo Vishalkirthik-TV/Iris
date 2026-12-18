@@ -28,6 +28,7 @@ datasets/
 *.mlpackage/
 android/app/src/main/assets/models/*.tflite
 android/app/src/main/assets/models/*.task
+android/app/src/main/assets/models/vosk-en/
 
 # IDEs & OS
 .idea/

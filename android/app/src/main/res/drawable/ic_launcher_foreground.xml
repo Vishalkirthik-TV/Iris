@@ -1,0 +1,65 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Upper sculpted aperture arc (opens right toward forward path) -->
+    <path
+        android:pathData="M24,54 C33,35 51,29 70,36 C75,38 79,41 82,45"
+        android:strokeWidth="3.6"
+        android:strokeColor="#F0F8FF"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000" />
+
+    <!-- Lower sculpted aperture arc -->
+    <path
+        android:pathData="M24,54 C33,73 51,79 70,72 C75,70 79,67 82,63"
+        android:strokeWidth="3.6"
+        android:strokeColor="#38BDF8"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000" />
+
+    <!-- Soft inner iris glass fill -->
+    <path
+        android:pathData="M52,39.5 A14.5,14.5 0 1,1 51.99,39.5 Z"
+        android:fillColor="#1A38BDF8" />
+
+    <!-- 3-Segment Optical Iris Ring (Objects · Depth · Surfaces) -->
+    <!-- Segment 1: Top-left Mint -->
+    <path
+        android:pathData="M39.5,47 A14.5,14.5 0 0,1 59.5,41.5"
+        android:strokeWidth="3.1"
+        android:strokeColor="#34D399"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000" />
+
+    <!-- Segment 2: Bottom-left Indigo -->
+    <path
+        android:pathData="M59.5,66.5 A14.5,14.5 0 0,1 39.5,61"
+        android:strokeWidth="3.1"
+        android:strokeColor="#818CF8"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000" />
+
+    <!-- Segment 3: Right Cyan -->
+    <path
+        android:pathData="M64.5,47 A14.5,14.5 0 0,1 64.5,61"
+        android:strokeWidth="3.1"
+        android:strokeColor="#38BDF8"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000" />
+
+    <!-- Luminous focal beacon (slightly forward-weighted) -->
+    <path
+        android:pathData="M53,49.4 A4.6,4.6 0 1,1 52.99,49.4 Z"
+        android:fillColor="#F8FAFC" />
+
+    <!-- Forward spatial sound-wave crest on the open right aperture -->
+    <path
+        android:pathData="M78,48.5 A9.5,9.5 0 0,1 78,59.5"
+        android:strokeWidth="2.4"
+        android:strokeColor="#34D399"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000" />
+</vector>

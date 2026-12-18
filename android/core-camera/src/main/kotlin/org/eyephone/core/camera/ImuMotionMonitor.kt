@@ -21,6 +21,7 @@ class ImuMotionMonitor(context: Context) : SensorEventListener {
         ?: sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
     private val linearAccelSensor = sensorManager?.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION)
     private val gyroSensor = sensorManager?.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
+    private val lightSensor = sensorManager?.getDefaultSensor(Sensor.TYPE_LIGHT)
 
     @Volatile
     var pitchRad: Float = 0f
@@ -34,6 +35,11 @@ class ImuMotionMonitor(context: Context) : SensorEventListener {
     var isTurningRapidly: Boolean = false
         private set
 
+    /** Ambient light in lux from hardware TYPE_LIGHT sensor, or null if unavailable. */
+    @Volatile
+    var ambientLux: Float? = null
+        private set
+
     private var smoothedAccelMag = 0f
     private var smoothedAngularRate = 0f
     private var lastMovementMs = 0L
@@ -43,17 +49,20 @@ class ImuMotionMonitor(context: Context) : SensorEventListener {
         gravitySensor?.let { mgr.registerListener(this, it, SensorManager.SENSOR_DELAY_UI) }
         linearAccelSensor?.let { mgr.registerListener(this, it, SensorManager.SENSOR_DELAY_UI) }
         gyroSensor?.let { mgr.registerListener(this, it, SensorManager.SENSOR_DELAY_UI) }
+        lightSensor?.let { mgr.registerListener(this, it, SensorManager.SENSOR_DELAY_UI) }
         if (linearAccelSensor == null) {
             // Safe conservative default when linear acceleration hardware is absent.
             motionState = MotionState.WALKING
         }
         isTurningRapidly = false
+        ambientLux = null
     }
 
     fun stop() {
         sensorManager?.unregisterListener(this)
         isTurningRapidly = false
         smoothedAngularRate = 0f
+        ambientLux = null
     }
 
     override fun onSensorChanged(event: SensorEvent) {
@@ -92,6 +101,12 @@ class ImuMotionMonitor(context: Context) : SensorEventListener {
                 val rate = maxOf(abs(wx), abs(wy), abs(wz))
                 smoothedAngularRate = smoothedAngularRate * 0.65f + rate * 0.35f
                 isTurningRapidly = smoothedAngularRate >= RAPID_TURN_RAD_PER_SEC
+            }
+            Sensor.TYPE_LIGHT -> {
+                val lux = event.values[0]
+                if (lux.isFinite() && lux >= 0f) {
+                    ambientLux = lux
+                }
             }
         }
     }

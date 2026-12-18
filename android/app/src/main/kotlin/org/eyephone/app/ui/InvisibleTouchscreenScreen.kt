@@ -45,6 +45,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -86,9 +87,10 @@ internal fun InvisibleTouchscreenScreen(
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 112.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
+        // Header matching mockup: Invisible Touch + OCR ONLY / HANDS ON pill
         item(key = "touch_header") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -104,9 +106,9 @@ internal fun InvisibleTouchscreenScreen(
                         letterSpacing = (-0.7).sp,
                     )
                     Text(
-                        text = "Appliance panels · OCR + Hands + Perspective",
+                        text = "OCR + Hands + Tilt Correction",
                         color = IrisPalette.TextSecondary,
-                        fontSize = 12.sp,
+                        fontSize = 13.sp,
                     )
                 }
                 GlassBadge(
@@ -116,121 +118,158 @@ internal fun InvisibleTouchscreenScreen(
             }
         }
 
-        // Mode segmented glass control
-        item(key = "touch_mode_switch") {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                TactileGlassButton(
-                    onClick = { onSetMode(TouchscreenMode.GUIDE) },
-                    contentDescriptionText = "Switch to Guide Mode to locate controls with your finger",
-                    stateDescriptionText = if (state.mode == TouchscreenMode.GUIDE) "Selected" else "Not selected",
-                    modifier = Modifier.weight(1f),
-                    cornerRadius = 18.dp,
-                    glowAccent = if (state.mode == TouchscreenMode.GUIDE) IrisPalette.Cyan else null,
-                    contentPadding = 12.dp,
-                ) {
-                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                        Text(
-                            text = "Guide Finger",
-                            color = if (state.mode == TouchscreenMode.GUIDE) IrisPalette.TextPrimary else IrisPalette.TextSecondary,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                    }
-                }
-                TactileGlassButton(
-                    onClick = { onSetMode(TouchscreenMode.REGISTER) },
-                    contentDescriptionText = "Switch to Register Panel mode to scan a new appliance control panel",
-                    stateDescriptionText = if (state.mode == TouchscreenMode.REGISTER) "Selected" else "Not selected",
-                    modifier = Modifier.weight(1f),
-                    cornerRadius = 18.dp,
-                    glowAccent = if (state.mode == TouchscreenMode.REGISTER) IrisPalette.Indigo else null,
-                    contentPadding = 12.dp,
-                ) {
-                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                        Text(
-                            text = "Register Panel",
-                            color = if (state.mode == TouchscreenMode.REGISTER) IrisPalette.TextPrimary else IrisPalette.TextSecondary,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                    }
-                }
-            }
-        }
-
-        // Camera start/stop + speech toggle
-        item(key = "touch_camera_controls") {
-            if (!hasCameraPermission) {
-                TactileGlassButton(
-                    onClick = onRequestCameraPermission,
-                    contentDescriptionText = "Grant camera permission for Invisible Touchscreen",
-                    modifier = Modifier.fillMaxWidth(),
-                    cornerRadius = 22.dp,
-                    glowAccent = IrisPalette.Amber,
-                    contentPadding = 16.dp,
-                ) {
-                    Text("Grant Camera Permission", color = IrisPalette.TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                }
-            } else {
+        // 2x2 Tactile Control Grid matching mockup
+        item(key = "touch_control_grid") {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     TactileGlassButton(
-                        onClick = {
-                            if (state.isActive) onStopCamera() else onStartCamera(surfaceProvider)
-                        },
-                        contentDescriptionText = if (state.isActive) "Stop panel camera" else "Start panel camera",
-                        stateDescriptionText = if (state.isActive) "Running" else "Stopped",
-                        modifier = Modifier.weight(1.4f),
-                        cornerRadius = 20.dp,
-                        tint = if (state.isActive) Color(0xCC241118) else Color(0xCC0D231D),
-                        glowAccent = if (state.isActive) IrisPalette.Coral else IrisPalette.Mint,
-                        contentPadding = 14.dp,
+                        onClick = { onSetMode(TouchscreenMode.GUIDE) },
+                        contentDescriptionText = "Switch to Guide Finger mode",
+                        stateDescriptionText = if (state.mode == TouchscreenMode.GUIDE) "Selected" else "Not selected",
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(50.dp),
+                        cornerRadius = 12.dp,
+                        tint = IrisPalette.TertiaryFill,
+                        glowAccent = if (state.mode == TouchscreenMode.GUIDE) IrisPalette.Cyan else null,
+                        contentPadding = 10.dp,
                     ) {
-                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             Text(
-                                text = if (state.isActive) "Stop Panel Camera" else "Start Panel Camera",
+                                text = "Guide Finger",
                                 color = IrisPalette.TextPrimary,
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
                             )
                         }
                     }
-
                     TactileGlassButton(
-                        onClick = onToggleSpeech,
-                        contentDescriptionText = if (state.speechEnabled) "Mute touchscreen voice guidance" else "Enable touchscreen voice guidance",
-                        stateDescriptionText = if (state.speechEnabled) "Voice on" else "Voice muted",
-                        modifier = Modifier.weight(0.8f),
-                        cornerRadius = 20.dp,
-                        glowAccent = if (state.speechEnabled) IrisPalette.Cyan else null,
-                        contentPadding = 14.dp,
+                        onClick = { onSetMode(TouchscreenMode.REGISTER) },
+                        contentDescriptionText = "Switch to Register Panel mode",
+                        stateDescriptionText = if (state.mode == TouchscreenMode.REGISTER) "Selected" else "Not selected",
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(50.dp),
+                        cornerRadius = 12.dp,
+                        tint = IrisPalette.TertiaryFill,
+                        glowAccent = if (state.mode == TouchscreenMode.REGISTER) IrisPalette.Indigo else null,
+                        contentPadding = 10.dp,
                     ) {
-                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             Text(
-                                text = if (state.speechEnabled) "Voice ON" else "Muted",
-                                color = if (state.speechEnabled) IrisPalette.Cyan else IrisPalette.TextSecondary,
+                                text = "Register Panel",
+                                color = IrisPalette.TextPrimary,
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.SemiBold,
                             )
                         }
                     }
                 }
+
+                if (!hasCameraPermission) {
+                    TactileGradientButton(
+                        onClick = onRequestCameraPermission,
+                        contentDescriptionText = "Grant camera permission for Invisible Touch",
+                        topColor = IrisPalette.Amber,
+                        bottomColor = Color(0xFFD97706),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(52.dp),
+                        cornerRadius = 12.dp,
+                        contentPadding = 12.dp,
+                    ) {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Text("Grant Camera Permission", color = IrisPalette.TextOnBrand, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        TactileGradientButton(
+                            onClick = {
+                                if (state.isActive) onStopCamera() else onStartCamera(surfaceProvider)
+                            },
+                            contentDescriptionText = if (state.isActive) "Stop panel camera" else "Start panel camera",
+                            stateDescriptionText = if (state.isActive) "Running" else "Stopped",
+                            topColor = if (state.isActive) IrisPalette.CoralTop else IrisPalette.MintTop,
+                            bottomColor = if (state.isActive) IrisPalette.CoralBottom else IrisPalette.MintBottom,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(52.dp),
+                            cornerRadius = 12.dp,
+                            contentPadding = 10.dp,
+                        ) {
+                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = if (state.isActive) "Stop Camera" else "Start Panel Camera",
+                                    color = IrisPalette.TextOnBrand,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                        }
+
+                        if (state.speechEnabled) {
+                            TactileGradientButton(
+                                onClick = onToggleSpeech,
+                                contentDescriptionText = "Mute touchscreen voice guidance",
+                                stateDescriptionText = "Voice on",
+                                topColor = IrisPalette.CyanTop,
+                                bottomColor = IrisPalette.CyanBottom,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(52.dp),
+                                cornerRadius = 12.dp,
+                                contentPadding = 10.dp,
+                            ) {
+                                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = "Voice ON",
+                                        color = IrisPalette.TextOnBrand,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                }
+                            }
+                        } else {
+                            TactileGlassButton(
+                                onClick = onToggleSpeech,
+                                contentDescriptionText = "Enable touchscreen voice guidance",
+                                stateDescriptionText = "Voice muted",
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(52.dp),
+                                cornerRadius = 12.dp,
+                                contentPadding = 10.dp,
+                            ) {
+                                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = "Voice OFF",
+                                        color = IrisPalette.TextSecondary,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
 
-        // Live Guidance Hero Card (Guide Mode)
+        // Active Instruction Card matching mockup
         if (state.mode == TouchscreenMode.GUIDE) {
             item(key = "touch_guidance_card") {
                 val guidance = state.guidance
                 val accent = when {
                     guidance?.isOnTarget == true -> IrisPalette.Mint
                     guidance?.hoveredControl != null -> IrisPalette.Cyan
-                    else -> IrisPalette.Indigo
+                    else -> IrisPalette.Mint
                 }
                 LiquidGlassCard(
                     modifier = Modifier
@@ -238,9 +277,8 @@ internal fun InvisibleTouchscreenScreen(
                         .semantics {
                             contentDescription = guidance?.message ?: "Select or register a panel to start finger guidance"
                         },
-                    cornerRadius = 24.dp,
-                    tint = IrisPalette.GlassElevated,
-                    accentBorder = accent.copy(alpha = 0.7f),
+                    cornerRadius = 16.dp,
+                    tint = IrisPalette.GlassBase,
                     contentPadding = 16.dp,
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -262,34 +300,57 @@ internal fun InvisibleTouchscreenScreen(
                         }
                         Text(
                             text = guidance?.message ?: if (state.selectedPanel == null) {
-                                "Register an appliance panel or load the sample microwave below."
+                                "Register an appliance panel or load Sample Microwave below."
                             } else {
-                                "Start camera and point your index finger at ${state.selectedPanel?.name}."
+                                "Start camera and point your index finger inside the blue scan box."
                             },
                             color = IrisPalette.TextPrimary,
-                            fontSize = 20.sp,
+                            fontSize = 17.sp,
                             fontWeight = FontWeight.Bold,
-                            lineHeight = 26.sp,
+                            lineHeight = 23.sp,
                         )
                     }
                 }
             }
         }
 
-        // Live Camera + Pixel-Aligned AR Overlay Card (matches exact camera frame aspect ratio)
+        // Framed Blue Scan Box Viewport matching mockup
         item(key = "touch_camera_preview") {
             LiquidGlassCard(
                 modifier = Modifier.fillMaxWidth(),
-                cornerRadius = 24.dp,
+                cornerRadius = 16.dp,
                 contentPadding = 12.dp,
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "BLUE SCAN BOX · ML KIT OCR",
+                            color = IrisPalette.Cyan,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.8.sp,
+                            fontFamily = FontFamily.Monospace,
+                        )
+                        Text(
+                            text = "3–6 CM",
+                            color = IrisPalette.Cyan,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = FontFamily.Monospace,
+                        )
+                    }
+
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .aspectRatio(state.frameAspectRatio.coerceIn(0.60f, 1.35f))
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(Color.Black)
+                            .aspectRatio(state.frameAspectRatio.coerceIn(0.65f, 1.35f))
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Color(0xFF060910))
+                            .border(1.5.dp, IrisPalette.Cyan.copy(alpha = 0.85f), RoundedCornerShape(14.dp))
                             .pointerInput(state.selectedPanel?.id, state.targetControlId) {
                                 detectTapGestures { offset ->
                                     if (!state.isActive && state.selectedPanel != null) {
@@ -330,7 +391,6 @@ internal fun InvisibleTouchscreenScreen(
                             },
                         )
 
-                        // Static / low-frequency overlay: ROI boundary + OCR boxes / Panel controls
                         Canvas(modifier = Modifier.fillMaxSize()) {
                             val w = size.width
                             val h = size.height
@@ -340,19 +400,17 @@ internal fun InvisibleTouchscreenScreen(
                             val roiR = roi.right * w
                             val roiB = roi.bottom * h
 
-                            // Dim area outside the OCR scan boundary so the user knows only inside is read.
-                            val dim = Color(0x7A05070B)
+                            val dim = Color(0x6605070B)
                             drawRect(dim, Offset(0f, 0f), Size(w, roiT))
                             drawRect(dim, Offset(0f, roiB), Size(w, h - roiB))
                             drawRect(dim, Offset(0f, roiT), Size(roiL, roiB - roiT))
                             drawRect(dim, Offset(roiR, roiT), Size(w - roiR, roiB - roiT))
 
-                            // Crisp ROI viewfinder border
                             drawRoundRect(
-                                color = IrisPalette.Cyan.copy(alpha = 0.80f),
+                                color = IrisPalette.Cyan.copy(alpha = 0.85f),
                                 topLeft = Offset(roiL, roiT),
                                 size = Size(roiR - roiL, roiB - roiT),
-                                cornerRadius = CornerRadius(14.dp.toPx(), 14.dp.toPx()),
+                                cornerRadius = CornerRadius(12.dp.toPx(), 12.dp.toPx()),
                                 style = Stroke(width = 1.6.dp.toPx()),
                             )
 
@@ -374,8 +432,7 @@ internal fun InvisibleTouchscreenScreen(
                                     )
                                 }
                             } else {
-                                val panel = state.selectedPanel
-                                panel?.controls?.forEach { ctrl ->
+                                state.selectedPanel?.controls?.forEach { ctrl ->
                                     val b = ctrl.box
                                     val isHovered = state.guidance?.hoveredControl?.id == ctrl.id
                                     val isTarget = state.targetControlId == ctrl.id
@@ -383,54 +440,33 @@ internal fun InvisibleTouchscreenScreen(
                                         isHovered && isTarget -> IrisPalette.Mint
                                         isHovered -> IrisPalette.Cyan
                                         isTarget -> IrisPalette.Amber
-                                        else -> Color.White.copy(alpha = 0.45f)
+                                        else -> IrisPalette.HairlineBorder
                                     }
                                     drawRoundRect(
-                                        color = boxColor.copy(alpha = if (isHovered) 0.28f else 0.10f),
+                                        color = if (isHovered) boxColor.copy(alpha = 0.28f) else IrisPalette.TertiaryFill.copy(alpha = 0.65f),
                                         topLeft = Offset(b.left * w, b.top * h),
                                         size = Size(b.width * w, b.height * h),
-                                        cornerRadius = CornerRadius(10f, 10f),
+                                        cornerRadius = CornerRadius(10.dp.toPx(), 10.dp.toPx()),
                                     )
                                     drawRoundRect(
                                         color = boxColor,
                                         topLeft = Offset(b.left * w, b.top * h),
                                         size = Size(b.width * w, b.height * h),
-                                        cornerRadius = CornerRadius(10f, 10f),
-                                        style = Stroke(width = (if (isHovered || isTarget) 2.4f else 1.2f).dp.toPx()),
+                                        cornerRadius = CornerRadius(10.dp.toPx(), 10.dp.toPx()),
+                                        style = Stroke(width = (if (isHovered || isTarget) 2.2f else 1.2f).dp.toPx()),
                                     )
                                 }
                             }
                         }
 
-                        // Isolated high-frequency fingertip dot overlay (30fps fluid without screen recomposition)
                         FingertipDotOverlay(liveFingertip = liveFingertip)
-
-                        if (!state.isActive) {
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.BottomCenter)
-                                    .padding(10.dp)
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .background(Color(0xB305070B))
-                                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                            ) {
-                                Text(
-                                    text = if (state.selectedPanel != null) {
-                                        "Camera stopped · drag inside box to test finger guidance"
-                                    } else {
-                                        "Align panel inside blue box · tap Start Panel Camera"
-                                    },
-                                    color = IrisPalette.TextSecondary,
-                                    fontSize = 11.sp,
-                                )
-                            }
-                        }
                     }
 
                     Text(
                         text = "${state.handTrackerStatus} · In-box OCR labels: ${state.liveOcr.size}",
                         color = IrisPalette.TextTertiary,
                         fontSize = 12.sp,
+                        fontFamily = FontFamily.Monospace,
                     )
                 }
             }
@@ -441,8 +477,8 @@ internal fun InvisibleTouchscreenScreen(
             item(key = "touch_register_form") {
                 LiquidGlassCard(
                     modifier = Modifier.fillMaxWidth(),
-                    cornerRadius = 22.dp,
-                    accentBorder = IrisPalette.Indigo.copy(alpha = 0.6f),
+                    cornerRadius = 16.dp,
+                    accentBorder = IrisPalette.Indigo,
                     contentPadding = 16.dp,
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -456,10 +492,10 @@ internal fun InvisibleTouchscreenScreen(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(Color.White.copy(alpha = 0.06f))
-                                .border(0.8.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(14.dp))
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(IrisPalette.TertiaryFill)
+                                .border(1.dp, IrisPalette.HairlineBorder, RoundedCornerShape(10.dp))
+                                .padding(horizontal = 12.dp, vertical = 12.dp),
                         ) {
                             if (panelNameInput.isEmpty()) {
                                 Text("Appliance name (e.g., Kitchen Microwave)", color = IrisPalette.TextTertiary, fontSize = 14.sp)
@@ -484,22 +520,24 @@ internal fun InvisibleTouchscreenScreen(
                             )
                         }
 
-                        TactileGlassButton(
+                        TactileGradientButton(
                             onClick = {
                                 onRegisterPanel(panelNameInput)
                                 panelNameInput = ""
                             },
                             contentDescriptionText = "Save detected button labels as a registered appliance panel",
-                            modifier = Modifier.fillMaxWidth(),
-                            cornerRadius = 18.dp,
-                            tint = Color(0xCC0D231D),
-                            glowAccent = IrisPalette.Mint,
-                            contentPadding = 14.dp,
+                            topColor = IrisPalette.MintTop,
+                            bottomColor = IrisPalette.MintBottom,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(50.dp),
+                            cornerRadius = 12.dp,
+                            contentPadding = 12.dp,
                         ) {
-                            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                 Text(
                                     text = "Capture & Save Panel (${state.liveOcr.size} labels)",
-                                    color = IrisPalette.TextPrimary,
+                                    color = IrisPalette.TextOnBrand,
                                     fontSize = 14.sp,
                                     fontWeight = FontWeight.Bold,
                                 )
@@ -510,7 +548,7 @@ internal fun InvisibleTouchscreenScreen(
             }
         }
 
-        // Target Control selector (Guide Mode)
+        // Target Control selector chips
         val activePanel = state.selectedPanel
         if (state.mode == TouchscreenMode.GUIDE && activePanel != null) {
             item(key = "touch_target_controls") {
@@ -535,13 +573,7 @@ internal fun InvisibleTouchscreenScreen(
                             glowAccent = if (state.targetControlId == null) IrisPalette.Cyan else null,
                             contentPadding = 10.dp,
                         ) {
-                            Text(
-                                text = "Explore All",
-                                color = IrisPalette.TextPrimary,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Medium,
-                                modifier = Modifier.padding(horizontal = 4.dp),
-                            )
+                            Text("Explore All", color = IrisPalette.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 6.dp))
                         }
                         activePanel.controls.forEach { ctrl ->
                             val isSelected = state.targetControlId == ctrl.id
@@ -550,15 +582,15 @@ internal fun InvisibleTouchscreenScreen(
                                 contentDescriptionText = "Guide finger to ${ctrl.label} button",
                                 stateDescriptionText = if (isSelected) "Selected target" else "Not selected",
                                 cornerRadius = 999.dp,
-                                glowAccent = if (isSelected) IrisPalette.Amber else null,
+                                glowAccent = if (isSelected) IrisPalette.Cyan else null,
                                 contentPadding = 10.dp,
                             ) {
                                 Text(
                                     text = ctrl.label,
-                                    color = if (isSelected) IrisPalette.Amber else IrisPalette.TextPrimary,
+                                    color = if (isSelected) IrisPalette.Cyan else IrisPalette.TextPrimary,
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.padding(horizontal = 4.dp),
+                                    modifier = Modifier.padding(horizontal = 6.dp),
                                 )
                             }
                         }
@@ -567,11 +599,11 @@ internal fun InvisibleTouchscreenScreen(
             }
         }
 
-        // Saved Panels shelf + Sample Microwave quick loader
+        // Saved Panels shelf
         item(key = "touch_saved_panels") {
             LiquidGlassCard(
                 modifier = Modifier.fillMaxWidth(),
-                cornerRadius = 22.dp,
+                cornerRadius = 16.dp,
                 contentPadding = 16.dp,
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -590,8 +622,7 @@ internal fun InvisibleTouchscreenScreen(
                         TactileGlassButton(
                             onClick = onAddSamplePanel,
                             contentDescriptionText = "Load sample microwave panel to test fingertip guidance",
-                            cornerRadius = 12.dp,
-                            glowAccent = IrisPalette.Cyan,
+                            cornerRadius = 10.dp,
                             contentPadding = 8.dp,
                         ) {
                             Text("+ Sample Panel", color = IrisPalette.Cyan, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
@@ -600,7 +631,7 @@ internal fun InvisibleTouchscreenScreen(
 
                     if (state.registeredPanels.isEmpty()) {
                         Text(
-                            text = "No panels saved yet. Tap '+ Sample Panel' to try immediately, or switch to 'Register Panel' and point at any microwave/washer.",
+                            text = "No panels saved yet. Tap '+ Sample Panel' to try immediately, or switch to 'Register Panel'.",
                             color = IrisPalette.TextSecondary,
                             fontSize = 13.sp,
                             lineHeight = 18.sp,
@@ -618,7 +649,7 @@ internal fun InvisibleTouchscreenScreen(
                                     contentDescriptionText = "Select registered panel ${panel.name} with ${panel.controls.size} controls",
                                     stateDescriptionText = if (selected) "Selected" else "Not selected",
                                     modifier = Modifier.weight(1f),
-                                    cornerRadius = 16.dp,
+                                    cornerRadius = 12.dp,
                                     glowAccent = if (selected) IrisPalette.Mint else null,
                                     contentPadding = 12.dp,
                                 ) {
@@ -645,7 +676,7 @@ internal fun InvisibleTouchscreenScreen(
                                 TactileGlassButton(
                                     onClick = { onDeletePanel(panel.id) },
                                     contentDescriptionText = "Delete registered panel ${panel.name}",
-                                    cornerRadius = 14.dp,
+                                    cornerRadius = 12.dp,
                                     contentPadding = 10.dp,
                                 ) {
                                     Text("×", color = IrisPalette.Coral, fontSize = 16.sp, fontWeight = FontWeight.Bold)
@@ -661,9 +692,9 @@ internal fun InvisibleTouchscreenScreen(
             item(key = "touch_error") {
                 LiquidGlassCard(
                     modifier = Modifier.fillMaxWidth(),
-                    cornerRadius = 18.dp,
+                    cornerRadius = 14.dp,
                     tint = Color(0xCC261116),
-                    accentBorder = IrisPalette.Crimson,
+                    accentBorder = IrisPalette.Coral,
                     contentPadding = 12.dp,
                 ) {
                     Text(err, color = IrisPalette.Coral, fontSize = 13.sp)

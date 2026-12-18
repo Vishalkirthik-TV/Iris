@@ -23,3 +23,5 @@ Use [`000-template.md`](000-template.md) when adding a new memo.
 | **DEC-015** | Conservative pure-Kotlin navigation decision layer | Accepted | [`015-navigation-decision-layer.md`](015-navigation-decision-layer.md) |
 | **DEC-016** | Decoupled place search and low-obstacle route planner | Accepted | [`016-accessible-route-planner.md`](016-accessible-route-planner.md) |
 | **DEC-017** | Invisible Touchscreen with ML Kit OCR, MediaPipe Hands & pure-Kotlin homography | Accepted | [`017-invisible-touchscreen.md`](017-invisible-touchscreen.md) |
+| **DEC-018** | Side-button voice-triggered turn-by-turn walking navigation | Accepted | [`018-voice-turn-by-turn-navigation.md`](018-voice-turn-by-turn-navigation.md) |
+| **DEC-019** | Offline "Hey Iris" voice agent and Profile screen | Accepted | [`019-offline-voice-agent-profile.md`](019-offline-voice-agent-profile.md) |
